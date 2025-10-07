@@ -1,7 +1,7 @@
 import pandas as pd
 
-# Cargar el archivo Excel, omitiendo la primera fila si es solo un título
-df = pd.read_excel('base-de-datos.xlsx', skiprows=1)
+# Leer el archivo Excel y cargarlo en un DataFrame
+df = pd.read_excel('base-de-datos.xlsx')
 
 # Mostrar las primeras 5 filas del DataFrame
 print("\n▶ Primeras filas del archivo:")
