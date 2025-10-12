@@ -1,13 +1,7 @@
-# ==========================================
-# 🔧 LIBRERÍAS
-# ==========================================
 import pandas as pd
 import numpy as np
 from xgboost import XGBRegressor
 
-# ==========================================
-# 📂 CARGA DEL DATASET
-# ==========================================
 df = pd.read_excel("base-de-datos.xlsx")
 
 # ==========================================
@@ -22,13 +16,13 @@ id_col = "Sample"   # 👈 identificador de la muestra
 # ==========================================
 df = df.dropna(subset=features, how='any')
 
-df_labeled = df[df[target].notnull()]
-df_unlabeled = df[df[target].isnull()]
+df_labeled = df[df[target].notnull()] # datos con etiqueta
+df_unlabeled = df[df[target].isnull()] # datos sin etiqueta
 
-X_labeled = df_labeled[features]
-y_labeled = df_labeled[target]
-X_unlabeled = df_unlabeled[features]
-
+X_labeled = df_labeled[features] # características
+y_labeled = df_labeled[target] # objetivo
+X_unlabeled = df_unlabeled[features] # características sin etiqueta
+ 
 # ==========================================
 # 🔁 ENTRENAMIENTO SEMI-SUPERVISADO ITERATIVO
 # ==========================================
@@ -48,7 +42,7 @@ model = XGBRegressor(
 
 
 max_iterations = 20     # permite que el modelo se refine varias veces
-threshold = 0.10 
+threshold = 0.10  # umbral de confianza para aceptar nuevas predicciones
 
 for iteration in range(max_iterations):
     print(f"\n==============================")
@@ -91,10 +85,6 @@ print("==============================")
 # ==========================================
 if not X_unlabeled.empty:
     final_preds = model.predict(X_unlabeled)
-
-    print("\n🔮 Predicciones finales para valores faltantes en 'Li_icpms':")
-    
-
     print("📊 Resumen estadístico de las predicciones:")
     print(f"Media: {np.mean(final_preds):.4f}")
     print(f"Desviación estándar: {np.std(final_preds):.4f}")
