@@ -1,61 +1,116 @@
+# ==========================================
+# 📘 PROYECTO DE TÍTULO - MODELO XGBOOST SEMI-SUPERVISADO
+# ==========================================
+# Fase 1: Entrenamiento supervisado con validación cruzada K-Fold
+# Fase 2: Predicción semi-supervisada iterativa
+# ==========================================
+
 import pandas as pd
 import numpy as np
 from xgboost import XGBRegressor
+from sklearn.model_selection import train_test_split, KFold, cross_val_score
+from sklearn.metrics import mean_squared_error, r2_score
 
+# ==========================================
+# 🧩 CARGA Y DEFINICIÓN DE VARIABLES
+# ==========================================
 df = pd.read_excel("base-de-datos.xlsx")
 
-# ==========================================
-# 🔍 VARIABLES GEOQUÍMICAS Y OBJETIVO
-# ==========================================
 features = ["SiO2", "TiO2", "MgO", "CaO", "Na2O", "K2O"]
 target = "Li_icpms"
-id_col = "Sample"   # 👈 identificador de la muestra
+id_col = "Sample"
 
-# ==========================================
-# 🧱 LIMPIEZA Y SEPARACIÓN DE DATOS
-# ==========================================
+# Limpiamos registros sin datos geoquímicos
 df = df.dropna(subset=features, how='any')
 
-df_labeled = df[df[target].notnull()] # datos con etiqueta
-df_unlabeled = df[df[target].isnull()] # datos sin etiqueta
+# Dividimos entre datos con y sin etiqueta
+df_labeled = df[df[target].notnull()]
+df_unlabeled = df[df[target].isnull()]
 
-X_labeled = df_labeled[features] # características
-y_labeled = df_labeled[target] # objetivo
-X_unlabeled = df_unlabeled[features] # características sin etiqueta
- 
+X_labeled = df_labeled[features]
+y_labeled = df_labeled[target]
+X_unlabeled = df_unlabeled[features]
+
 # ==========================================
-# 🔁 ENTRENAMIENTO SEMI-SUPERVISADO ITERATIVO
+# 🚀 FASE 1: ENTRENAMIENTO SUPERVISADO CON VALIDACIÓN K-FOLD
 # ==========================================
+print("\n====================================")
+print("🚀 FASE 1: ENTRENAMIENTO SUPERVISADO (K-FOLD)")
+print("====================================")
+
+# Configuramos modelo base
 model = XGBRegressor(
-    n_estimators=1000,       # 👈 muchos árboles para ajuste fino
-    learning_rate=0.01,      # 👈 pasos pequeños = aprendizaje más preciso
-    max_depth=8,             # 👈 árboles más profundos para relaciones complejas
-    subsample=1.0,           # 👈 usa todo el dataset en cada árbol
-    colsample_bytree=1.0,    # 👈 usa todas las variables en cada árbol
-    gamma=0.1,               # 👈 regularización ligera para evitar sobreajuste
-    reg_alpha=0.1,           # 👈 L1 regularization (penaliza complejidad)
-    reg_lambda=1.0,          # 👈 L2 regularization (penaliza pesos grandes)
-    min_child_weight=1,      # 👈 permite que los nodos dividan incluso con pocos datos
-    n_jobs=-1,               # 👈 usa todos los núcleos del procesador
+    n_estimators=1000,
+    learning_rate=0.01,
+    max_depth=8,
+    subsample=1.0,
+    colsample_bytree=1.0,
+    gamma=0.1,
+    reg_alpha=0.1,
+    reg_lambda=1.0,
+    min_child_weight=1,
+    n_jobs=-1,
     random_state=42
 )
 
+# Validación cruzada con KFold (por ejemplo, k=5)
+k = 5
+kf = KFold(n_splits=k, shuffle=True, random_state=42)
 
-max_iterations = 20     # permite que el modelo se refine varias veces
-threshold = 0.10  # umbral de confianza para aceptar nuevas predicciones
+print(f"🔎 Ejecutando validación cruzada {k}-Fold...")
+
+rmse_scores = []
+r2_scores = []
+
+for fold, (train_idx, val_idx) in enumerate(kf.split(X_labeled)):
+    X_train, X_val = X_labeled.iloc[train_idx], X_labeled.iloc[val_idx]
+    y_train, y_val = y_labeled.iloc[train_idx], y_labeled.iloc[val_idx]
+    
+    model.fit(X_train, y_train)
+    y_pred = model.predict(X_val)
+    
+    rmse = np.sqrt(mean_squared_error(y_val, y_pred))
+    r2 = r2_score(y_val, y_pred)
+    
+    rmse_scores.append(rmse)
+    r2_scores.append(r2)
+    
+    print(f"   📂 Fold {fold+1}: RMSE = {rmse:.4f}, R² = {r2:.4f}")
+
+# Promedio de los resultados
+mean_rmse = np.mean(rmse_scores)
+mean_r2 = np.mean(r2_scores)
+
+print("\n✅ Resultados promedio de validación cruzada:")
+print(f"   🔹 RMSE promedio: {mean_rmse:.4f}")
+print(f"   🔹 R² promedio: {mean_r2:.4f}")
+
+# Entrenamiento final con todos los datos etiquetados
+model.fit(X_labeled, y_labeled)
+base_model = model
+
+# ==========================================
+# 🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO
+# ==========================================
+print("\n====================================")
+print("🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO")
+print("====================================")
+
+max_iterations = 20
+threshold = 0.10  # nivel de confianza
 
 for iteration in range(max_iterations):
-    print(f"\n==============================")
-    print(f"🔄 Iteración semi-supervisada {iteration + 1}")
-    print(f"==============================")
+    print(f"\n------------------------------")
+    print(f"🔄 Iteración {iteration + 1}")
+    print(f"------------------------------")
 
-    # Entrenamos con los datos etiquetados actuales
-    model.fit(X_labeled, y_labeled)
+    # Entrenamos con los datos actualmente etiquetados
+    base_model.fit(X_labeled, y_labeled)
 
     # Predicciones sobre los datos sin etiqueta
-    preds = model.predict(X_unlabeled)
+    preds = base_model.predict(X_unlabeled)
 
-    # Estimamos dispersión (incertidumbre)
+    # Estimamos incertidumbre (dispersión)
     pred_std = np.std(preds)
     conf_mask = np.abs(preds - np.mean(preds)) < (threshold * pred_std)
 
@@ -64,53 +119,47 @@ for iteration in range(max_iterations):
     confident_targets = preds[conf_mask]
 
     if len(confident_samples) == 0:
-        print("❌ No hay predicciones suficientemente confiables. Se detiene el proceso.")
+        print("❌ No hay predicciones suficientemente confiables. Fin de iteraciones.")
         break
 
     print(f"✅ {len(confident_samples)} nuevas muestras añadidas al conjunto de entrenamiento.")
 
-    # Añadimos al conjunto etiquetado
+    # Incorporamos las nuevas muestras al conjunto etiquetado
     X_labeled = pd.concat([X_labeled, confident_samples])
     y_labeled = pd.concat([y_labeled, pd.Series(confident_targets, index=confident_samples.index)])
 
-    # Eliminamos las muestras usadas del conjunto no etiquetado
+    # Eliminamos las muestras ya usadas del conjunto sin etiqueta
     X_unlabeled = X_unlabeled.drop(index=confident_samples.index)
 
-print("\n==============================")
-print("🏁 Entrenamiento semi-supervisado completado")
-print("==============================")
+print("\n🏁 Proceso semi-supervisado completado.")
+print(f"Total de muestras finales: {len(X_labeled)}")
 
 # ==========================================
-# 🔮 PREDICCIONES FINALES (con Sample)
+# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN
 # ==========================================
 if not X_unlabeled.empty:
-    final_preds = model.predict(X_unlabeled)
-    print("📊 Resumen estadístico de las predicciones:")
+    final_preds = base_model.predict(X_unlabeled)
+
+    print("\n📊 Estadísticas de las predicciones finales:")
     print(f"Media: {np.mean(final_preds):.4f}")
     print(f"Desviación estándar: {np.std(final_preds):.4f}")
     print(f"Mínimo: {np.min(final_preds):.4f}")
     print(f"Máximo: {np.max(final_preds):.4f}")
 
-    # ==========================================
-    # 💾 GUARDAR PREDICCIONES EN NUEVO EXCEL
-    # ==========================================
     resultados = []
-
     for i, (idx, row) in enumerate(X_unlabeled.iterrows()):
         resultados.append({
             "Sample": df_unlabeled.loc[idx, id_col],
             "Prediccion_Li_icpms": final_preds[i],
-            "SiO2": row["SiO2"],
-            "TiO2": row["TiO2"],
-            "MgO": row["MgO"],
-            "CaO": row["CaO"],
-            "Na2O": row["Na2O"],
-            "K2O": row["K2O"]
+            **{f: row[f] for f in features}
         })
 
     df_resultados = pd.DataFrame(resultados)
     df_resultados.to_excel("predicciones_Li_icpms.xlsx", index=False)
-
     print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado con {len(df_resultados)} muestras.")
 else:
     print("\n✅ No quedaron valores faltantes sin predecir.")
+
+print("\n====================================")
+print("📈 Flujo completo de fases finalizado.")
+print("====================================")
