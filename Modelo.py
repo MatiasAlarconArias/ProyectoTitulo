@@ -135,8 +135,13 @@ print("\n🏁 Proceso semi-supervisado completado.")
 print(f"Total de muestras finales: {len(X_labeled)}")
 
 # ==========================================
-# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN
+# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN (MODIFICADO)
 # ==========================================
+
+# Guardamos conteos originales
+original_labeled_count = len(df_labeled)
+original_unlabeled_count = len(df_unlabeled)
+
 if not X_unlabeled.empty:
     final_preds = base_model.predict(X_unlabeled)
 
@@ -146,6 +151,17 @@ if not X_unlabeled.empty:
     print(f"Mínimo: {np.min(final_preds):.4f}")
     print(f"Máximo: {np.max(final_preds):.4f}")
 
+    # Conteos actuales
+    final_labeled_count = len(y_labeled)
+    final_unlabeled_count = len(X_unlabeled)
+
+    print("\n📦 Conteo de muestras:")
+    print(f"   🔹 Muestras etiquetadas originales: {original_labeled_count}")
+    print(f"   🔹 Muestras sin etiqueta originales: {original_unlabeled_count}")
+    print(f"   🔹 Muestras etiquetadas finales: {final_labeled_count}")
+    print(f"   🔹 Muestras aún sin etiqueta: {final_unlabeled_count}")
+
+    # Guardar predicciones en Excel
     resultados = []
     for i, (idx, row) in enumerate(X_unlabeled.iterrows()):
         resultados.append({

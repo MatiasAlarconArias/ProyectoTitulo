@@ -92,3 +92,42 @@ else:
     print("- No hay columnas con más del 30% de valores nulos.")
 
 print("\n✅ EDA textual completo. Revisa los resultados para planificar limpieza o modelado.")
+
+# ============================================
+# 🧠 CONCLUSIÓN PRELIMINAR + DISTRIBUCIÓN DE ETIQUETAS
+# ============================================
+
+print("\n============================================")
+print("🧠 CONCLUSIÓN PRELIMINAR")
+print("============================================")
+
+print(f"- El dataset contiene {df.shape[0]} filas y {df.shape[1]} columnas.")
+print(f"- Se detectaron {df.duplicated().sum()} filas duplicadas (eliminadas si existían).")
+
+# Identificar columnas con muchos nulos
+nulos_altos = df.columns[df.isnull().mean() > 0.3].tolist()
+if len(nulos_altos) > 0:
+    print(f"- Columnas con más del 30% de nulos: {nulos_altos}")
+else:
+    print("- No hay columnas con más del 30% de valores nulos.")
+
+# ============================================
+# 🧾 DISTRIBUCIÓN DE ETIQUETAS (Li_icpms)
+# ============================================
+
+target = "Li_icpms"
+
+if target in df.columns:
+    etiquetadas = df[df[target].notnull()]
+    no_etiquetadas = df[df[target].isnull()]
+
+    print("\n============================================")
+    print("🔎 DISTRIBUCIÓN DE MUESTRAS (ETIQUETADAS / SIN ETIQUETA)")
+    print("============================================")
+    print(f"🔹 Muestras con etiqueta (Li_icpms disponible): {len(etiquetadas)}")
+    print(f"🔹 Muestras sin etiqueta (Li_icpms faltante): {len(no_etiquetadas)}")
+    print(f"📊 Proporción de datos conocidos: {len(etiquetadas) / df.shape[0] * 100:.2f}%")
+else:
+    print("\n⚠️ No se encontró la columna 'Li_icpms' en el dataset.")
+
+print("\n✅ EDA textual completo. Revisa los resultados para planificar limpieza o modelado.")
