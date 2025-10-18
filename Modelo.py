@@ -2,13 +2,13 @@
 # 📘 PROYECTO DE TÍTULO - MODELO XGBOOST SEMI-SUPERVISADO
 # ==========================================
 # Fase 1: Entrenamiento supervisado con validación cruzada K-Fold
-# Fase 2: Predicción semi-supervisada iterativa
+# Fase 2: Predicción semi-supervisada iterativa y comparación de resultados
 # ==========================================
 
 import pandas as pd
 import numpy as np
 from xgboost import XGBRegressor
-from sklearn.model_selection import train_test_split, KFold, cross_val_score
+from sklearn.model_selection import KFold
 from sklearn.metrics import mean_squared_error, r2_score
 
 # ==========================================
@@ -38,7 +38,7 @@ print("\n====================================")
 print("🚀 FASE 1: ENTRENAMIENTO SUPERVISADO (K-FOLD)")
 print("====================================")
 
-# Configuramos modelo base
+# Configuración del modelo base
 model = XGBRegressor(
     n_estimators=1000,
     learning_rate=0.01,
@@ -53,7 +53,7 @@ model = XGBRegressor(
     random_state=42
 )
 
-# Validación cruzada con KFold (por ejemplo, k=5)
+# Validación cruzada con KFold
 k = 5
 kf = KFold(n_splits=k, shuffle=True, random_state=42)
 
@@ -90,24 +90,21 @@ model.fit(X_labeled, y_labeled)
 base_model = model
 
 # ==========================================
-# 🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO
+# 🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO ITERATIVO
 # ==========================================
 print("\n====================================")
 print("🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO")
 print("====================================")
 
 max_iterations = 20
-threshold = 0.10  # nivel de confianza
+threshold = 0.10  # nivel de confianza (ajustable)
 
 for iteration in range(max_iterations):
     print(f"\n------------------------------")
     print(f"🔄 Iteración {iteration + 1}")
     print(f"------------------------------")
 
-    # Entrenamos con los datos actualmente etiquetados
     base_model.fit(X_labeled, y_labeled)
-
-    # Predicciones sobre los datos sin etiqueta
     preds = base_model.predict(X_unlabeled)
 
     # Estimamos incertidumbre (dispersión)
@@ -135,10 +132,49 @@ print("\n🏁 Proceso semi-supervisado completado.")
 print(f"Total de muestras finales: {len(X_labeled)}")
 
 # ==========================================
-# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN (MODIFICADO)
+# 📊 EVALUACIÓN TRAS LA FASE SEMI-SUPERVISADA
 # ==========================================
+print("\n====================================")
+print("📈 Evaluación posterior a la Fase 2 (Semi-Supervisada)")
+print("====================================")
 
-# Guardamos conteos originales
+rmse_scores_2 = []
+r2_scores_2 = []
+
+for fold, (train_idx, val_idx) in enumerate(kf.split(X_labeled)):
+    X_train, X_val = X_labeled.iloc[train_idx], X_labeled.iloc[val_idx]
+    y_train, y_val = y_labeled.iloc[train_idx], y_labeled.iloc[val_idx]
+    
+    base_model.fit(X_train, y_train)
+    y_pred = base_model.predict(X_val)
+    
+    rmse = np.sqrt(mean_squared_error(y_val, y_pred))
+    r2 = r2_score(y_val, y_pred)
+    
+    rmse_scores_2.append(rmse)
+    r2_scores_2.append(r2)
+    
+    print(f"   📂 Fold {fold+1}: RMSE = {rmse:.4f}, R² = {r2:.4f}")
+
+mean_rmse_2 = np.mean(rmse_scores_2)
+mean_r2_2 = np.mean(r2_scores_2)
+
+print("\n✅ Promedios después de la fase semi-supervisada:")
+print(f"   🔹 RMSE promedio (Fase 2): {mean_rmse_2:.4f}")
+print(f"   🔹 R² promedio (Fase 2): {mean_r2_2:.4f}")
+
+# Comparación directa con la Fase 1
+print("\n📊 Comparación Fase 1 vs Fase 2:")
+print(f"   RMSE inicial (F1): {mean_rmse:.4f}  →  final (F2): {mean_rmse_2:.4f}")
+print(f"   R² inicial   (F1): {mean_r2:.4f}  →  final (F2): {mean_r2_2:.4f}")
+
+# ==========================================
+# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN
+# ==========================================
+print("\n====================================")
+print("🔮 PREDICCIONES FINALES")
+print("====================================")
+
 original_labeled_count = len(df_labeled)
 original_unlabeled_count = len(df_unlabeled)
 
@@ -151,7 +187,6 @@ if not X_unlabeled.empty:
     print(f"Mínimo: {np.min(final_preds):.4f}")
     print(f"Máximo: {np.max(final_preds):.4f}")
 
-    # Conteos actuales
     final_labeled_count = len(y_labeled)
     final_unlabeled_count = len(X_unlabeled)
 
@@ -161,7 +196,6 @@ if not X_unlabeled.empty:
     print(f"   🔹 Muestras etiquetadas finales: {final_labeled_count}")
     print(f"   🔹 Muestras aún sin etiqueta: {final_unlabeled_count}")
 
-    # Guardar predicciones en Excel
     resultados = []
     for i, (idx, row) in enumerate(X_unlabeled.iterrows()):
         resultados.append({
