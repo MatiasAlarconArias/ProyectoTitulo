@@ -1,0 +1,7 @@
+# Ignorar archivos Excel
+*.xlsx
+*.xls
+
+# Si quieres ignorar solo archivos específicos:
+base-de-datos.xlsx
+predicciones_Li_icpms.xlsx
