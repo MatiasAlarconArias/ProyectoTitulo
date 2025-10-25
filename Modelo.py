@@ -201,25 +201,39 @@ print(f"   R² inicial   (F1): {mean_r2:.4f} → final (F2): {np.mean(r2_scores_
 
 
 # ==========================================
-# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN
+# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN (sobre datos originales sin etiqueta)
 # ==========================================
 print("\n====================================")
-print("🔮 PREDICCIONES FINALES")
+print("🔮 PREDICCIONES FINALES SOBRE MUESTRAS ORIGINALES SIN ETIQUETA")
 print("====================================")
 
-if not X_unlabeled.empty:
-    final_preds = base_model.predict(X_unlabeled)
-    resultados = []
-    for i, (idx, row) in enumerate(X_unlabeled.iterrows()):
-        resultados.append({
-            "Sample": df_unlabeled.loc[idx, id_col],
-            "Prediccion_Li_icpms": final_preds[i],
-            **{f: row[f] for f in features}
-        })
-    pd.DataFrame(resultados).to_excel("predicciones_Li_icpms.xlsx", index=False)
-    print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado con {len(resultados)} muestras.")
-else:
-    print("\n✅ No quedaron valores faltantes sin predecir.")
+# Guardamos copia de los features originales antes de crear interacciones
+features_original = ["SiO2", "Na2O", "K2O"]
+
+# Entrenamos el modelo final con todas las muestras etiquetadas resultantes
+base_model.fit(X_labeled, y_labeled)
+
+# Aplicamos mismas transformaciones a las muestras originalmente sin etiqueta
+X_unlabeled_original = df_unlabeled[features_original].copy()
+X_unlabeled_original = add_interactions(X_unlabeled_original)
+X_unlabeled_original = pd.DataFrame(
+    scaler.transform(X_unlabeled_original),
+    columns=X_unlabeled_original.columns,
+    index=X_unlabeled_original.index
+)
+
+# Generamos predicciones finales
+final_preds = base_model.predict(X_unlabeled_original)
+
+# Construimos el DataFrame con Sample + predicción + variables
+resultados = df_unlabeled[[id_col] + features_original].copy()
+resultados["Prediccion_Li_icpms"] = final_preds
+
+# Exportamos resultados
+resultados.to_excel("predicciones_Li_icpms.xlsx", index=False)
+
+print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado correctamente.")
+print(f"   Total de muestras originales sin etiqueta predichas: {len(resultados)}")
 
 print("\n====================================")
 print("✅ FLUJO COMPLETO FINALIZADO CON OPTUNA + REPEATED K-FOLD")
