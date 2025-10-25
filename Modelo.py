@@ -27,6 +27,10 @@ X_labeled = df_labeled[features]
 y_labeled = df_labeled[target]
 X_unlabeled = df_unlabeled[features]
 
+# Guardamos conteos iniciales
+original_labeled_count = len(df_labeled)
+original_unlabeled_count = len(df_unlabeled)
+
 # ==========================================
 # ⚖️ NORMALIZACIÓN
 # ==========================================
@@ -96,7 +100,7 @@ print("🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO OPTIMIZADO")
 print("====================================")
 
 max_iterations = 20
-threshold = 0.15  # valor inicial
+threshold = 0.15  # valor inicial dinámico
 
 for iteration in range(max_iterations):
     print(f"\n🔄 Iteración {iteration + 1}")
@@ -153,19 +157,44 @@ print(f"   RMSE inicial: {mean_rmse:.4f} → final: {mean_rmse_2:.4f}")
 print(f"   R² inicial:   {mean_r2:.4f} → final: {mean_r2_2:.4f}")
 
 # ==========================================
-# 🔮 EXPORTACIÓN DE RESULTADOS
+# 🔮 PREDICCIONES FINALES Y EXPORTACIÓN
 # ==========================================
+print("\n====================================")
+print("🔮 PREDICCIONES FINALES")
+print("====================================")
+
 if not X_unlabeled.empty:
     final_preds = base_model.predict(X_unlabeled)
-    resultados = pd.DataFrame({
-        "Sample": df_unlabeled.loc[X_unlabeled.index, id_col],
-        "Prediccion_Li_icpms": final_preds
-    })
-    resultados.to_excel("predicciones_Li_icpms.xlsx", index=False)
-    print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado con {len(resultados)} muestras.")
+
+    print("\n📊 Estadísticas de las predicciones finales:")
+    print(f"Media: {np.mean(final_preds):.4f}")
+    print(f"Desviación estándar: {np.std(final_preds):.4f}")
+    print(f"Mínimo: {np.min(final_preds):.4f}")
+    print(f"Máximo: {np.max(final_preds):.4f}")
+
+    # 🔹 Nuevo bloque de conteo de muestras
+    final_labeled_count = len(y_labeled)
+    final_unlabeled_count = len(X_unlabeled)
+    print("\n📦 Conteo de muestras:")
+    print(f"   🔹 Muestras etiquetadas originales: {original_labeled_count}")
+    print(f"   🔹 Muestras sin etiqueta originales: {original_unlabeled_count}")
+    print(f"   🔹 Muestras etiquetadas finales: {final_labeled_count}")
+    print(f"   🔹 Muestras aún sin etiqueta: {final_unlabeled_count}")
+
+    resultados = []
+    for i, (idx, row) in enumerate(X_unlabeled.iterrows()):
+        resultados.append({
+            "Sample": df_unlabeled.loc[idx, id_col],
+            "Prediccion_Li_icpms": final_preds[i],
+            **{f: row[f] for f in features}
+        })
+
+    df_resultados = pd.DataFrame(resultados)
+    df_resultados.to_excel("predicciones_Li_icpms.xlsx", index=False)
+    print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado con {len(df_resultados)} muestras.")
 else:
     print("\n✅ No quedaron valores faltantes sin predecir.")
 
 print("\n====================================")
-print("📈 Flujo completo optimizado finalizado.")
+print("📈 Flujo completo de fases finalizado.")
 print("====================================")
