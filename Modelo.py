@@ -85,7 +85,7 @@ print("\n✅ Resultados promedio de validación cruzada:")
 print(f"   🔹 RMSE promedio: {mean_rmse:.4f}")
 print(f"   🔹 R² promedio: {mean_r2:.4f}")
 
-# Entrenamiento final con todos los datos etiquetados
+# Entrenamiento final con todos los datos etiquetados.
 model.fit(X_labeled, y_labeled)
 base_model = model
 
