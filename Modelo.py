@@ -1,20 +1,23 @@
 # ==========================================
-# 📘 PROYECTO DE TÍTULO - MODELO XGBOOST SEMI-SUPERVISADO (Optimizado)
+# 📘 PROYECTO DE TÍTULO - MODELO XGBOOST SEMI-SUPERVISADO (Versión Avanzada con Optuna)
 # ==========================================
 
 import pandas as pd
 import numpy as np
 from xgboost import XGBRegressor
-from sklearn.model_selection import KFold
+from sklearn.model_selection import RepeatedKFold
 from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.preprocessing import RobustScaler
+from sklearn.preprocessing import QuantileTransformer
+import optuna
+import warnings
+warnings.filterwarnings("ignore")
 
 # ==========================================
 # 🧩 CARGA Y DEFINICIÓN DE VARIABLES
 # ==========================================
 df = pd.read_excel("base-de-datos.xlsx")
 
-features = ["SiO2", "TiO2", "MgO", "CaO", "Na2O", "K2O"]
+features = ["SiO2", "Na2O", "K2O"]
 target = "Li_icpms"
 id_col = "Sample"
 
@@ -23,92 +26,130 @@ df = df.dropna(subset=features, how='any')
 df_labeled = df[df[target].notnull()]
 df_unlabeled = df[df[target].isnull()]
 
-X_labeled = df_labeled[features]
-y_labeled = df_labeled[target]
-X_unlabeled = df_unlabeled[features]
-
-# Guardamos conteos iniciales
-original_labeled_count = len(df_labeled)
-original_unlabeled_count = len(df_unlabeled)
+X_labeled = df_labeled[features].copy()
+y_labeled = df_labeled[target].copy()
+X_unlabeled = df_unlabeled[features].copy()
 
 # ==========================================
-# ⚖️ NORMALIZACIÓN
+# ➕ CREACIÓN DE VARIABLES DE INTERACCIÓN
+# ==========================================
+print("\n====================================")
+print("➕ CREACIÓN DE VARIABLES DE INTERACCIÓN (potencias y log)")
+print("====================================")
+
+def add_interactions(df_temp):
+    df_temp["SiO2_Na2O"] = df_temp["SiO2"] * df_temp["Na2O"]
+    df_temp["Na2O_K2O"] = df_temp["Na2O"] * df_temp["K2O"]
+    df_temp["SiO2_K2O"] = df_temp["SiO2"] * df_temp["K2O"]
+    df_temp["Na2O_sq"] = df_temp["Na2O"] ** 2
+    df_temp["K2O_log"] = np.log1p(df_temp["K2O"])
+    df_temp["SiO2_log"] = np.log1p(df_temp["SiO2"])
+    return df_temp
+
+X_labeled = add_interactions(X_labeled)
+X_unlabeled = add_interactions(X_unlabeled)
+
+features = X_labeled.columns.tolist()
+print(f"✅ Variables finales utilizadas: {features}")
+
+# ==========================================
+# ⚖️ NORMALIZACIÓN (QuantileTransformer)
 # ==========================================
 print("\n====================================")
 print("⚖️ NORMALIZACIÓN DE VARIABLES GEOQUÍMICAS")
 print("====================================")
 
-scaler = RobustScaler()
+scaler = QuantileTransformer(output_distribution="normal", random_state=42)
 X_labeled = pd.DataFrame(scaler.fit_transform(X_labeled), columns=features, index=X_labeled.index)
 X_unlabeled = pd.DataFrame(scaler.transform(X_unlabeled), columns=features, index=X_unlabeled.index)
-
-print("✅ Normalización completada con RobustScaler.")
+print("✅ Normalización completada con QuantileTransformer (distribución normal).")
 
 # ==========================================
-# 🚀 FASE 1: ENTRENAMIENTO SUPERVISADO (K-FOLD)
+# 🧠 OPTUNA: BÚSQUEDA DE HIPERPARÁMETROS
 # ==========================================
 print("\n====================================")
-print("🚀 FASE 1: ENTRENAMIENTO SUPERVISADO (K-FOLD)")
+print("🧠 OPTIMIZACIÓN DE HIPERPARÁMETROS CON OPTUNA")
 print("====================================")
 
-model = XGBRegressor(
-    objective="reg:squarederror",
-    n_estimators=1500,
-    learning_rate=0.03,
-    max_depth=6,
-    subsample=0.8,
-    colsample_bytree=0.8,
-    gamma=0.2,
-    reg_alpha=0.5,
-    reg_lambda=2.0,
-    min_child_weight=3,
-    n_jobs=-1,
-    random_state=42
-)
+def objective(trial):
+    params = {
+        "objective": "reg:squarederror",
+        "n_estimators": trial.suggest_int("n_estimators", 1000, 2500),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.05),
+        "max_depth": trial.suggest_int("max_depth", 5, 9),
+        "subsample": trial.suggest_float("subsample", 0.7, 1.0),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.7, 1.0),
+        "gamma": trial.suggest_float("gamma", 0.0, 0.4),
+        "reg_alpha": trial.suggest_float("reg_alpha", 0.0, 1.0),
+        "reg_lambda": trial.suggest_float("reg_lambda", 1.0, 3.0),
+        "min_child_weight": trial.suggest_int("min_child_weight", 1, 5),
+        "n_jobs": -1,
+        "random_state": 42,
+    }
 
-kf = KFold(n_splits=5, shuffle=True, random_state=42)
+    model = XGBRegressor(**params)
+    kf = RepeatedKFold(n_splits=5, n_repeats=2, random_state=42)
+    rmse_scores = []
+
+    for train_idx, val_idx in kf.split(X_labeled):
+        X_train, X_val = X_labeled.iloc[train_idx], X_labeled.iloc[val_idx]
+        y_train, y_val = y_labeled.iloc[train_idx], y_labeled.iloc[val_idx]
+        model.fit(X_train, y_train)
+        y_pred = model.predict(X_val)
+        rmse_scores.append(np.sqrt(mean_squared_error(y_val, y_pred)))
+
+    return np.mean(rmse_scores)
+
+study = optuna.create_study(direction="minimize")
+study.optimize(objective, n_trials=30)
+best_params = study.best_params
+print("\n✅ Mejores hiperparámetros encontrados:")
+for k, v in best_params.items():
+    print(f"   {k}: {v}")
+
+# ==========================================
+# 🚀 FASE 1: ENTRENAMIENTO SUPERVISADO
+# ==========================================
+print("\n====================================")
+print("🚀 FASE 1: ENTRENAMIENTO SUPERVISADO (Repeated K-Fold)")
+print("====================================")
+
+model = XGBRegressor(**best_params)
+kf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
 rmse_scores, r2_scores = [], []
-
-print("🔎 Ejecutando validación cruzada 5-Fold...")
 
 for fold, (train_idx, val_idx) in enumerate(kf.split(X_labeled)):
     X_train, X_val = X_labeled.iloc[train_idx], X_labeled.iloc[val_idx]
     y_train, y_val = y_labeled.iloc[train_idx], y_labeled.iloc[val_idx]
-
     model.fit(X_train, y_train)
-
     y_pred = model.predict(X_val)
-    rmse = np.sqrt(mean_squared_error(y_val, y_pred))
-    r2 = r2_score(y_val, y_pred)
-
-    rmse_scores.append(rmse)
-    r2_scores.append(r2)
-    print(f"   📂 Fold {fold+1}: RMSE = {rmse:.4f}, R² = {r2:.4f}")
+    rmse_scores.append(np.sqrt(mean_squared_error(y_val, y_pred)))
+    r2_scores.append(r2_score(y_val, y_pred))
+    print(f"   📂 Fold {fold+1}: RMSE = {rmse_scores[-1]:.4f}, R² = {r2_scores[-1]:.4f}")
 
 mean_rmse, mean_r2 = np.mean(rmse_scores), np.mean(r2_scores)
 print(f"\n✅ RMSE promedio: {mean_rmse:.4f}")
 print(f"✅ R² promedio: {mean_r2:.4f}")
 
-model.fit(X_labeled, y_labeled)
-base_model = model
-
 # ==========================================
-# 🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO OPTIMIZADO
+# 🔁 FASE 2: SEMI-SUPERVISADO (igual estructura)
 # ==========================================
 print("\n====================================")
 print("🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO OPTIMIZADO")
 print("====================================")
 
+base_model = model
 max_iterations = 20
-threshold = 0.15  # valor inicial dinámico
+threshold = 0.15
 
 for iteration in range(max_iterations):
     print(f"\n🔄 Iteración {iteration + 1}")
     base_model.fit(X_labeled, y_labeled)
     preds = base_model.predict(X_unlabeled)
 
-    pred_std = np.std(preds)
-    conf_mask = np.abs(preds - np.mean(preds)) < (threshold * pred_std)
+    # Se eligen las muestras con menor error relativo
+    errors = np.abs(preds - np.mean(preds))
+    conf_mask = errors < np.percentile(errors, 25)
 
     confident_samples = X_unlabeled[conf_mask]
     confident_targets = preds[conf_mask]
@@ -117,14 +158,11 @@ for iteration in range(max_iterations):
         print("❌ No hay predicciones suficientemente confiables. Fin de iteraciones.")
         break
 
-    print(f"✅ {len(confident_samples)} nuevas muestras añadidas (threshold={threshold:.3f})")
+    print(f"✅ {len(confident_samples)} nuevas muestras añadidas (threshold dinámico)")
 
     X_labeled = pd.concat([X_labeled, confident_samples])
     y_labeled = pd.concat([y_labeled, pd.Series(confident_targets, index=confident_samples.index)])
     X_unlabeled = X_unlabeled.drop(index=confident_samples.index)
-
-    # 🔽 Decremento dinámico del threshold
-    threshold = max(0.03, threshold - 0.005)
 
 print("\n🏁 Proceso semi-supervisado completado.")
 print(f"Total de muestras finales: {len(X_labeled)}")
@@ -133,28 +171,28 @@ print(f"Total de muestras finales: {len(X_labeled)}")
 # 📈 EVALUACIÓN FINAL
 # ==========================================
 print("\n====================================")
-print("📈 EVALUACIÓN POSTERIOR A LA FASE 2")
+print("📈 EVALUACIÓN FINAL POST FASE 2")
 print("====================================")
 
 rmse_scores_2, r2_scores_2 = [], []
-
-for fold, (train_idx, val_idx) in enumerate(kf.split(X_labeled)):
+for train_idx, val_idx in kf.split(X_labeled):
     X_train, X_val = X_labeled.iloc[train_idx], X_labeled.iloc[val_idx]
     y_train, y_val = y_labeled.iloc[train_idx], y_labeled.iloc[val_idx]
-
     base_model.fit(X_train, y_train)
     y_pred = base_model.predict(X_val)
-
     rmse_scores_2.append(np.sqrt(mean_squared_error(y_val, y_pred)))
     r2_scores_2.append(r2_score(y_val, y_pred))
 
-mean_rmse_2, mean_r2_2 = np.mean(rmse_scores_2), np.mean(r2_scores_2)
-print(f"\n✅ RMSE promedio (Fase 2): {mean_rmse_2:.4f}")
-print(f"✅ R² promedio (Fase 2): {mean_r2_2:.4f}")
+print(f"\n✅ RMSE promedio (Fase 2): {np.mean(rmse_scores_2):.4f}")
+print(f"✅ R² promedio (Fase 2): {np.mean(r2_scores_2):.4f}")
 
+# ==========================================
+# 📊 COMPARACIÓN DIRECTA ENTRE FASE 1 Y FASE 2
+# ==========================================
 print("\n📊 Comparación Fase 1 vs Fase 2:")
-print(f"   RMSE inicial: {mean_rmse:.4f} → final: {mean_rmse_2:.4f}")
-print(f"   R² inicial:   {mean_r2:.4f} → final: {mean_r2_2:.4f}")
+print(f"   RMSE inicial (F1): {mean_rmse:.4f} → final (F2): {np.mean(rmse_scores_2):.4f}")
+print(f"   R² inicial   (F1): {mean_r2:.4f} → final (F2): {np.mean(r2_scores_2):.4f}")
+
 
 # ==========================================
 # 🔮 PREDICCIONES FINALES Y EXPORTACIÓN
@@ -165,22 +203,6 @@ print("====================================")
 
 if not X_unlabeled.empty:
     final_preds = base_model.predict(X_unlabeled)
-
-    print("\n📊 Estadísticas de las predicciones finales:")
-    print(f"Media: {np.mean(final_preds):.4f}")
-    print(f"Desviación estándar: {np.std(final_preds):.4f}")
-    print(f"Mínimo: {np.min(final_preds):.4f}")
-    print(f"Máximo: {np.max(final_preds):.4f}")
-
-    # 🔹 Nuevo bloque de conteo de muestras
-    final_labeled_count = len(y_labeled)
-    final_unlabeled_count = len(X_unlabeled)
-    print("\n📦 Conteo de muestras:")
-    print(f"   🔹 Muestras etiquetadas originales: {original_labeled_count}")
-    print(f"   🔹 Muestras sin etiqueta originales: {original_unlabeled_count}")
-    print(f"   🔹 Muestras etiquetadas finales: {final_labeled_count}")
-    print(f"   🔹 Muestras aún sin etiqueta: {final_unlabeled_count}")
-
     resultados = []
     for i, (idx, row) in enumerate(X_unlabeled.iterrows()):
         resultados.append({
@@ -188,13 +210,11 @@ if not X_unlabeled.empty:
             "Prediccion_Li_icpms": final_preds[i],
             **{f: row[f] for f in features}
         })
-
-    df_resultados = pd.DataFrame(resultados)
-    df_resultados.to_excel("predicciones_Li_icpms.xlsx", index=False)
-    print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado con {len(df_resultados)} muestras.")
+    pd.DataFrame(resultados).to_excel("predicciones_Li_icpms.xlsx", index=False)
+    print(f"\n✅ Archivo 'predicciones_Li_icpms.xlsx' generado con {len(resultados)} muestras.")
 else:
     print("\n✅ No quedaron valores faltantes sin predecir.")
 
 print("\n====================================")
-print("📈 Flujo completo de fases finalizado.")
+print("✅ FLUJO COMPLETO FINALIZADO CON OPTUNA + REPEATED K-FOLD")
 print("====================================")
