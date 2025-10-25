@@ -167,6 +167,12 @@ for iteration in range(max_iterations):
 print("\n🏁 Proceso semi-supervisado completado.")
 print(f"Total de muestras finales: {len(X_labeled)}")
 
+print("\n📦 Conteo de muestras:")
+print(f"   🔹 Muestras etiquetadas originales: {len(df_labeled)}")
+print(f"   🔹 Muestras sin etiqueta originales: {len(df_unlabeled)}")
+print(f"   🔹 Muestras etiquetadas finales: {len(X_labeled)}")
+print(f"   🔹 Muestras aún sin etiqueta: {len(X_unlabeled)}")
+
 # ==========================================
 # 📈 EVALUACIÓN FINAL
 # ==========================================
