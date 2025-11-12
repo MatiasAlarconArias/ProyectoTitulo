@@ -5,6 +5,8 @@
 import pandas as pd
 import numpy as np
 from xgboost import XGBRegressor
+from xgboost import plot_importance
+import matplotlib.pyplot as plt
 from sklearn.model_selection import RepeatedKFold
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.preprocessing import QuantileTransformer
@@ -213,3 +215,11 @@ print(f"   Total de muestras predichas: {len(resultados)}")
 print("====================================")
 print("✅ PROCESO COMPLETO FINALIZADO")
 print("====================================")
+
+# Mostrar la importancia de variables por ganancia
+plt.figure(figsize=(10,6))
+plot_importance(base_model, importance_type='gain', max_num_features=10)
+plt.title("Importancia de Variables - Modelo XGBoost (por ganancia)")
+plt.xlabel("Importancia promedio")
+plt.ylabel("Variables")
+plt.show()
