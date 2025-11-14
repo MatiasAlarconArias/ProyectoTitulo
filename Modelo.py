@@ -1,5 +1,5 @@
 # ==========================================
-# 📘 PROYECTO DE TÍTULO - MODELO XGBOOST SEMI-SUPERVISADO (versión simplificada con 5 hiperparámetros)
+# 📘 PROYECTO DE TÍTULO - MODELO XGBOOST SEMI-SUPERVISADO
 # ==========================================
 
 import pandas as pd
@@ -19,7 +19,7 @@ warnings.filterwarnings("ignore")
 # ==========================================
 df = pd.read_excel("base-de-datos.xlsx")
 
-features = ["SiO2", "Na2O", "K2O"]
+features = ["SiO2", "TiO2", "MgO", "CaO", "Na2O", "K2O"]
 target = "Li_icpms"
 id_col = "Sample"
 
@@ -28,26 +28,46 @@ df = df.dropna(subset=features, how='any')
 df_labeled = df[df[target].notnull()]
 df_unlabeled = df[df[target].isnull()]
 
-X_labeled = df_labeled[features].copy()
-y_labeled = df_labeled[target].copy()
-X_unlabeled = df_unlabeled[features].copy()
+# ==========================================
+# 🔒 RESERVAR 75 DATOS PARA VALIDACIÓN FINAL
+# ==========================================
+df_labeled_ordered = df_labeled.sample(frac=1, random_state=42)
 
-# Guardar copias originales (para validación final)
-X_labeled_orig = X_labeled.copy()
-y_labeled_orig = y_labeled.copy()
+df_val_reservado = df_labeled_ordered.iloc[:75]      # ← SOLO VALIDACIÓN FINAL
+df_train_labeled = df_labeled_ordered.iloc[75:]      # ← ENTRENAMIENTO + SEMI-SUPERVISADO
+
+# Datos para entrenamiento
+X_labeled = df_train_labeled[features].copy()
+y_labeled = df_train_labeled[target].copy()
+
+# Datos reservados para evaluación final
+X_labeled_orig = df_val_reservado[features].copy()
+y_labeled_orig = df_val_reservado[target].copy()
+
+# Datos sin etiqueta
+X_unlabeled = df_unlabeled[features].copy()
 
 # ==========================================
 # ➕ VARIABLES DE INTERACCIÓN
 # ==========================================
 def add_interactions(df_temp):
-    df_temp["SiO2_Na2O"] = df_temp["SiO2"] * df_temp["Na2O"]
+    # Interacciones entre óxidos principales
+    df_temp["SiO2_TiO2"] = df_temp["SiO2"] * df_temp["TiO2"]
+    df_temp["MgO_CaO"] = df_temp["MgO"] * df_temp["CaO"]
     df_temp["Na2O_K2O"] = df_temp["Na2O"] * df_temp["K2O"]
-    df_temp["SiO2_K2O"] = df_temp["SiO2"] * df_temp["K2O"]
+    df_temp["SiO2_MgO"] = df_temp["SiO2"] * df_temp["MgO"]
+    df_temp["TiO2_CaO"] = df_temp["TiO2"] * df_temp["CaO"]
+
+    # Transformaciones individuales
     df_temp["Na2O_sq"] = df_temp["Na2O"] ** 2
-    df_temp["K2O_log"] = np.log1p(df_temp["K2O"])
-    df_temp["SiO2_log"] = np.log1p(df_temp["SiO2"])
+    df_temp["K2O_sq"] = df_temp["K2O"] ** 2
+    df_temp["TiO2_log"] = np.log1p(df_temp["TiO2"])
+    df_temp["CaO_log"] = np.log1p(df_temp["CaO"])
+
     return df_temp
 
+
+# Aplicar interacciones
 X_labeled = add_interactions(X_labeled)
 X_unlabeled = add_interactions(X_unlabeled)
 X_labeled_orig = add_interactions(X_labeled_orig)
@@ -58,6 +78,7 @@ features = X_labeled.columns.tolist()
 # ⚖️ NORMALIZACIÓN
 # ==========================================
 scaler = QuantileTransformer(output_distribution="normal", random_state=42)
+
 X_labeled = pd.DataFrame(scaler.fit_transform(X_labeled), columns=features, index=X_labeled.index)
 X_unlabeled = pd.DataFrame(scaler.transform(X_unlabeled), columns=features, index=X_unlabeled.index)
 X_labeled_orig = pd.DataFrame(scaler.transform(X_labeled_orig), columns=features, index=X_labeled_orig.index)
@@ -66,7 +87,7 @@ X_labeled_orig = pd.DataFrame(scaler.transform(X_labeled_orig), columns=features
 # 🧠 OPTUNA (solo 5 hiperparámetros)
 # ==========================================
 print("\n====================================")
-print("🧠 OPTIMIZACIÓN DE HIPERPARÁMETROS (solo 5 más relevantes)")
+print("🧠 OPTIMIZACIÓN DE HIPERPARÁMETROS")
 print("====================================")
 
 def objective(trial):
@@ -95,7 +116,7 @@ def objective(trial):
     return np.mean(rmse_scores)
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=30)
+study.optimize(objective, n_trials=10)
 best_params = study.best_params
 
 print("\n✅ Mejores hiperparámetros encontrados:")
@@ -127,10 +148,10 @@ print(f"\n✅ RMSE promedio (Fase 1): {mean_rmse:.4f}")
 print(f"✅ R² promedio (Fase 1): {mean_r2:.4f}")
 
 # ==========================================
-# 🔁 FASE 2: SEMI-SUPERVISADO (entrena con predichos, valida solo con originales)
+# 🔁 FASE 2: SEMI-SUPERVISADO
 # ==========================================
 print("\n====================================")
-print("🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO (validación solo con originales)")
+print("🔁 FASE 2: APRENDIZAJE SEMI-SUPERVISADO")
 print("====================================")
 
 base_model = model
@@ -152,20 +173,23 @@ for iteration in range(max_iterations):
         break
 
     print(f"✅ {len(confident_samples)} muestras añadidas al set de entrenamiento.")
+
     X_labeled = pd.concat([X_labeled, confident_samples])
     y_labeled = pd.concat([y_labeled, pd.Series(confident_targets, index=confident_samples.index)])
+
     X_unlabeled = X_unlabeled.drop(index=confident_samples.index)
 
 print("\n🏁 Fase 2 completada.")
 
 # ==========================================
-# 📈 VALIDACIÓN FINAL SOLO CON ETIQUETADOS ORIGINALES
+# 📈 VALIDACIÓN FINAL CON LOS 75 DATOS RESERVADOS
 # ==========================================
 print("\n====================================")
-print("📈 EVALUACIÓN FINAL (solo datos originales etiquetados)")
+print("📈 EVALUACIÓN FINAL (75 datos originales reservados)")
 print("====================================")
 
 rmse_scores_2, r2_scores_2 = [], []
+
 for train_idx, val_idx in kf.split(X_labeled_orig):
     X_train = X_labeled
     y_train = y_labeled
@@ -173,6 +197,7 @@ for train_idx, val_idx in kf.split(X_labeled_orig):
     y_val = y_labeled_orig.iloc[val_idx]
     base_model.fit(X_train, y_train)
     y_pred = base_model.predict(X_val)
+
     rmse_scores_2.append(np.sqrt(mean_squared_error(y_val, y_pred)))
     r2_scores_2.append(r2_score(y_val, y_pred))
 
@@ -180,21 +205,21 @@ rmse_fase2 = np.mean(rmse_scores_2)
 r2_fase2 = np.mean(r2_scores_2)
 
 # ==========================================
-# 📊 RESULTADOS FINALES COMPARATIVOS
+# 📊 RESULTADOS FINALES
 # ==========================================
 print("\n====================================")
 print("📊 RESULTADOS FINALES COMPARATIVOS")
 print("====================================")
 print(f"   RMSE Fase 1: {mean_rmse:.4f}")
-print(f"   RMSE Fase 2: {rmse_fase2:.4f}")
+print(f"   RMSE Fase 2 (75 datos): {rmse_fase2:.4f}")
 print(f"   R²   Fase 1: {mean_r2:.4f}")
-print(f"   R²   Fase 2: {r2_fase2:.4f}")
+print(f"   R²   Fase 2 (75 datos): {r2_fase2:.4f}")
 print("====================================")
 
 # ==========================================
-# 🔮 PREDICCIONES FINALES SOBRE DATOS SIN ETIQUETA
+# 🔮 PREDICCIONES FINALES SOBRE SIN ETIQUETA
 # ==========================================
-features_original = ["SiO2", "Na2O", "K2O"]
+features_original = ["SiO2", "TiO2", "MgO", "CaO", "Na2O", "K2O"]
 base_model.fit(X_labeled, y_labeled)
 
 X_unlabeled_original = df_unlabeled[features_original].copy()
@@ -206,6 +231,7 @@ X_unlabeled_original = pd.DataFrame(
 )
 
 final_preds = base_model.predict(X_unlabeled_original)
+
 resultados = df_unlabeled[[id_col] + features_original].copy()
 resultados["Prediccion_Li_icpms"] = final_preds
 resultados.to_excel("predicciones_Li_icpms.xlsx", index=False)
@@ -216,7 +242,9 @@ print("====================================")
 print("✅ PROCESO COMPLETO FINALIZADO")
 print("====================================")
 
-# Mostrar la importancia de variables por ganancia
+# ==========================================
+# 📈 IMPORTANCIA DE VARIABLES
+# ==========================================
 plt.figure(figsize=(10,6))
 plot_importance(base_model, importance_type='gain', max_num_features=10)
 plt.title("Importancia de Variables - Modelo XGBoost (por ganancia)")
