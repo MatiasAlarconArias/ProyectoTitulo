@@ -1,13 +1,14 @@
 # ==========================================
-# 📘 PROYECTO DE TÍTULO - XGBOOST SUPERVISADO (CON TEST DE 100 MUESTRAS)
+# 📘 PROYECTO DE TÍTULO - XGBOOST SUPERVISADO (FINAL)
 # ==========================================
 
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.model_selection import RepeatedKFold, train_test_split
-from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
 from xgboost import XGBRegressor, plot_importance
 import optuna
 import warnings
@@ -20,7 +21,8 @@ df = pd.read_excel("base-de-datos.xlsx")
 
 features_base = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
-    "MgO","CaO","Na2O","K2O","P2O5"
+    "MgO","CaO","Na2O","K2O","P2O5",
+    "Longitude (X)", "Latitude (Y)"
 ]
 
 categorical_cols = ["Geologycal_age","Sample_type","Rock_type"]
@@ -34,7 +36,7 @@ for col in categorical_cols:
     df[col] = df[col].fillna("unknown")
 
 # ==========================================
-# 🗂 AGRUPACIONES
+# 🗂 AGRUPACIONES GEO-LÓGICAS
 # ==========================================
 age_map = {
     "devonian":"paleozoic","carboniferous":"paleozoic","permian":"paleozoic",
@@ -88,7 +90,7 @@ df_clean = df[(df[target] >= p_low) & (df[target] <= p_high)]
 df_labeled = df_clean[df_clean[target].notnull()].reset_index(drop=True)
 
 # ==========================================
-# 🟧 RESERVA DE 100 MUESTRAS PARA TEST EXTERNO
+# 🟧 RESERVA DE TEST EXTERNO
 # ==========================================
 X_full = df_labeled[features_base + categorical_cols].copy()
 y_full = df_labeled[target].copy()
@@ -97,43 +99,60 @@ X_train, X_test, y_train, y_test = train_test_split(
     X_full, y_full, test_size=50, random_state=42
 )
 
-print(f"\n🔒 Se reservaron 50 muestras para test externo (nunca vistas por el modelo).")
 print(f"🔧 Muestras para entrenamiento: {len(X_train)}")
 
 # ==========================================
-# 🔤 LABEL ENCODING
+# 🔤 ONE-HOT ENCODING
 # ==========================================
-encoders = {}
-for col in categorical_cols:
-    enc = LabelEncoder()
-    X_train[col] = enc.fit_transform(X_train[col].astype(str))
-    X_test[col] = enc.transform(X_test[col].astype(str))
-    encoders[col] = enc
+preprocessor = ColumnTransformer(
+    transformers=[
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), categorical_cols)
+    ],
+    remainder="passthrough"
+)
+
+preprocessor.fit(X_train)
+
+X_train_encoded = preprocessor.transform(X_train)
+X_test_encoded  = preprocessor.transform(X_test)
+
+ohe_features = preprocessor.named_transformers_["cat"].get_feature_names_out(categorical_cols)
+num_features = [col for col in X_train.columns if col not in categorical_cols]
+feature_names = list(ohe_features) + num_features
+
+X_train = pd.DataFrame(X_train_encoded, columns=feature_names)
+X_test  = pd.DataFrame(X_test_encoded,  columns=feature_names)
 
 # ==========================================
-# FEATURE ENGINEERING
+# FEATURE ENGINEERING CORREGIDO
 # ==========================================
 def add_interactions(df_temp):
     df_temp = df_temp.copy()
+
     df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
-    df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"]+1e-6)
+    df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
     df_temp["P2O5_SiO2"] = df_temp["P2O5"] * df_temp["SiO2"]
+
     for col in features_base:
         df_temp[f"{col}_log"] = np.log1p(df_temp[col])
         df_temp[f"{col}_sq"] = df_temp[col] ** 2
-    for col in categorical_cols:
-        df_temp[f"{col}_SiO2"] = df_temp[col] * df_temp["SiO2"]
-        df_temp[f"{col}_K2O"] = df_temp[col] * df_temp["K2O"]
+
+    if "Longitude (X)" in df_temp.columns and "Latitude (Y)" in df_temp.columns:
+        df_temp["Lon_sq"] = df_temp["Longitude (X)"] ** 2
+        df_temp["Lat_sq"] = df_temp["Latitude (Y)"] ** 2
+        df_temp["Lon_Lat_ratio"] = df_temp["Longitude (X)"] / (df_temp["Latitude (Y)"] + 1e-6)
+
     return df_temp
 
 X_train = add_interactions(X_train)
 X_test = add_interactions(X_test)
+
 features = X_train.columns.tolist()
 
 # ==========================================
-# 🧠 OPTUNA – TUNING SOLO SOBRE TRAINING
+# 🧠 OPTUNA TUNING
 # ==========================================
-print("\n🔧 OPTIMIZANDO MODELO (solo 5 parámetros)...")
+print("\n🔧 OPTIMIZANDO MODELO...")
 
 def objective(trial):
     params = {
@@ -169,39 +188,36 @@ best_params = study.best_params
 print("\n🎯 Mejores parámetros:", best_params)
 
 # ==========================================
-# 🚀 ENTRENAMIENTO FINAL (solo training)
+# 🚀 ENTRENAMIENTO FINAL
 # ==========================================
 model = XGBRegressor(**best_params)
 model.fit(X_train, y_train)
 
 # ==========================================
-# 📈 EVALUACIÓN SOBRE LOS 100 TEST RESERVADOS
+# 📈 EVALUACIÓN FINAL
 # ==========================================
 y_test_pred = model.predict(X_test)
 
-print("\n🧪 RESULTADOS SOBRE TEST EXTERNO (100 muestras nunca vistas)")
+print("\n🧪 RESULTADOS SOBRE TEST EXTERNO")
 print(f"📘 R² Test: {r2_score(y_test, y_test_pred):.3f}")
 print(f"📉 RMSE Test: {np.sqrt(mean_squared_error(y_test, y_test_pred)):.3f}")
 
-# Mostrar primeros 10 predichos vs reales (Test externo)
 df_compare = pd.DataFrame({
     "Actual": y_test.reset_index(drop=True),
     "Predicted": pd.Series(y_test_pred).round(4)
 })
-print("\nPrimeros N: Valores reales vs predichos (Test externo):")
+print("\nValores reales vs predichos:")
 print(df_compare.head(20).to_string(index=False))
 
-print("\n🧪 RESULTADOS SOBRE TEST EXTERNO (100 muestras nunca vistas)")
-
-# Gráfico Real vs Predicho (TEST)
+# Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
 plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
 mn = min(y_test.min(), y_test_pred.min())
 mx = max(y_test.max(), y_test_pred.max())
 plt.plot([mn, mx], [mn, mx], 'r--')
-plt.xlabel("Li_icpms Real (Test)")
-plt.ylabel("Li_icpms Predicho (Test)")
-plt.title("Evaluación Final - Test Externo (100 muestras)")
+plt.xlabel("Li Real (Test)")
+plt.ylabel("Li Predicho (Test)")
+plt.title("Evaluación Final - Test Externo")
 plt.grid(alpha=0.3)
 plt.show()
 
