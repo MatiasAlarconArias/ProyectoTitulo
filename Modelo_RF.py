@@ -232,3 +232,4 @@ importances = pd.Series(model.feature_importances_, index=X_train.columns)
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - Random Forest Final")
 plt.show()
+

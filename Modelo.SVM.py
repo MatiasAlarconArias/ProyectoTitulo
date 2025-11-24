@@ -187,6 +187,15 @@ print("\n🧪 RESULTADOS SOBRE TEST EXTERNO")
 print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
 print(f"📉 RMSE Test: {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
 
+# Comparación real vs predicho
+df_compare = pd.DataFrame({
+    "Actual": y_test.reset_index(drop=True),
+    "Predicted": pd.Series(y_pred).round(4)
+})
+print("\nValores reales vs predichos:")
+print(df_compare.head(20).to_string(index=False))
+
+
 # Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
 plt.scatter(y_test, y_pred, alpha=0.7, edgecolor='k')
@@ -212,3 +221,4 @@ plt.figure(figsize=(14,8))
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - SVR (Permutation Importance)")
 plt.show()
+
