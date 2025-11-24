@@ -217,13 +217,14 @@ mx = max(y_test.max(), y_test_pred.max())
 plt.plot([mn, mx], [mn, mx], 'r--')
 plt.xlabel("Li Real (Test)")
 plt.ylabel("Li Predicho (Test)")
-plt.title("Evaluación Final - Test Externo")
+plt.title("Evaluación Final - XGBoost")
 plt.grid(alpha=0.3)
 plt.show()
 
 # ==========================================
 # 📊 IMPORTANCIA DE VARIABLES
 # ==========================================
+
 plt.figure(figsize=(14,8))
 plot_importance(model, max_num_features=25)
 plt.title("Importancia de Variables - XGBoost Final Supervisado")

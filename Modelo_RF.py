@@ -211,9 +211,7 @@ df_compare = pd.DataFrame({
 print("\nValores reales vs predichos:")
 print(df_compare.head(20).to_string(index=False))
 
-# ==========================================
-# 📈 GRÁFICO REAL vs PREDICHO
-# ==========================================
+# Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
 plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
 mn = min(y_test.min(), y_test_pred.min())
@@ -228,8 +226,9 @@ plt.show()
 # ==========================================
 # 📊 IMPORTANCIA DE VARIABLES
 # ==========================================
-importances = pd.Series(model.feature_importances_, index=features).sort_values(ascending=False)
+
 plt.figure(figsize=(14,8))
-importances.head(25).plot(kind="bar")
+importances = pd.Series(model.feature_importances_, index=X_train.columns)
+importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - Random Forest Final")
 plt.show()
