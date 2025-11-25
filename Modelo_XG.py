@@ -1,7 +1,7 @@
 # ==========================================
 # 📘 PROYECTO DE TÍTULO - XGBOOST SUPERVISADO (FINAL)
 # ==========================================
-
+import os
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -209,6 +209,9 @@ df_compare = pd.DataFrame({
 print("\nValores reales vs predichos:")
 print(df_compare.head(20).to_string(index=False))
 
+# Crear carpeta si no existe
+os.makedirs("graficos", exist_ok=True)
+
 # Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
 plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
@@ -219,7 +222,8 @@ plt.xlabel("Li Real (Test)")
 plt.ylabel("Li Predicho (Test)")
 plt.title("Evaluación Final - XGBoost")
 plt.grid(alpha=0.3)
-plt.show()
+plt.savefig("graficos/real vs predicho_XG.png", dpi=300, bbox_inches="tight")
+plt.close()
 
 # ==========================================
 # 📊 IMPORTANCIA DE VARIABLES
@@ -228,5 +232,21 @@ plt.show()
 plt.figure(figsize=(14,8))
 plot_importance(model, max_num_features=25)
 plt.title("Importancia de Variables - XGBoost Final Supervisado")
-plt.show()
+plt.savefig("graficos/importancia_variables_XG.png", dpi=300, bbox_inches="tight")
+plt.close()
 
+# ==========================================
+# 🌍 MAPA ESPACIAL – XGBOOST
+# ==========================================
+plt.figure(figsize=(8,6))
+plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
+            c="blue", label="Training", alpha=0.6)
+plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
+            c="red", label="Testing", alpha=0.8)
+plt.xlabel("Longitude (X)")
+plt.ylabel("Latitude (Y)")
+plt.title("Distribución espacial - Train vs Test (XGBoost)")
+plt.legend()
+plt.grid(True)
+plt.savefig("graficos/distribucion_espacial_XG.png", dpi=300, bbox_inches="tight")
+plt.close()

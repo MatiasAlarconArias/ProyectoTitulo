@@ -3,6 +3,7 @@
 # ==========================================
 
 import pandas as pd
+import os
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.model_selection import RepeatedKFold, train_test_split
@@ -195,6 +196,8 @@ df_compare = pd.DataFrame({
 print("\nValores reales vs predichos:")
 print(df_compare.head(20).to_string(index=False))
 
+# Crear carpeta si no existe
+os.makedirs("graficos", exist_ok=True)
 
 # Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
@@ -206,7 +209,8 @@ plt.xlabel("Li Real (Test)")
 plt.ylabel("Li Predicho (Test)")
 plt.title("Evaluación Final - SVR")
 plt.grid(alpha=0.3)
-plt.show()
+plt.savefig("graficos/real vs predicho_SVM.png", dpi=300, bbox_inches="tight")
+plt.close()
 
 # ==========================================
 # 📊 IMPORTANCIA DE VARIABLES
@@ -220,5 +224,22 @@ importances = pd.Series(result.importances_mean, index=X_train.columns)
 plt.figure(figsize=(14,8))
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - SVR (Permutation Importance)")
-plt.show()
+plt.savefig("graficos/importancia_variables_SVM.png", dpi=300, bbox_inches="tight")
+plt.close() 
+
+# ==========================================
+# 🌍 MAPA ESPACIAL – SVM
+# ==========================================
+plt.figure(figsize=(8,6))
+plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
+            c="blue", label="Training", alpha=0.6)
+plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
+            c="red", label="Testing", alpha=0.8)
+plt.xlabel("Longitude (X)")
+plt.ylabel("Latitude (Y)")
+plt.title("Distribución espacial - Train vs Test (SVM)")
+plt.legend()
+plt.grid(True)
+plt.savefig("graficos/distribucion_espacial_SVM.png", dpi=300, bbox_inches="tight")
+plt.close()
 

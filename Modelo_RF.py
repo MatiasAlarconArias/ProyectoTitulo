@@ -3,6 +3,7 @@
 # ==========================================
 
 import pandas as pd
+import os
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.model_selection import RepeatedKFold, train_test_split
@@ -184,7 +185,7 @@ def objective(trial):
 
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=25)
+study.optimize(objective, n_trials=35)
 
 best_params = study.best_params
 print("\n🎯 Mejores parámetros:", best_params)
@@ -211,6 +212,9 @@ df_compare = pd.DataFrame({
 print("\nValores reales vs predichos:")
 print(df_compare.head(20).to_string(index=False))
 
+# Crear carpeta si no existe
+os.makedirs("graficos", exist_ok=True)
+
 # Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
 plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
@@ -221,7 +225,8 @@ plt.xlabel("Li Real (Test)")
 plt.ylabel("Li Predicho (Test)")
 plt.title("Evaluación Final - Random Forest")
 plt.grid(alpha=0.3)
-plt.show()
+plt.savefig("graficos/real vs predicho_RF.png", dpi=300, bbox_inches="tight")
+plt.close()
 
 # ==========================================
 # 📊 IMPORTANCIA DE VARIABLES
@@ -231,5 +236,21 @@ plt.figure(figsize=(14,8))
 importances = pd.Series(model.feature_importances_, index=X_train.columns)
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - Random Forest Final")
-plt.show()
+plt.savefig("graficos/importancia_variables_RF.png", dpi=300, bbox_inches="tight")
+plt.close()
 
+# ==========================================
+# 🌍 MAPA ESPACIAL – RANDOM FOREST
+# ==========================================
+plt.figure(figsize=(8,6))
+plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
+            c="blue", label="Training", alpha=0.6)
+plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
+            c="red", label="Testing", alpha=0.8)
+plt.xlabel("Longitude (X)")
+plt.ylabel("Latitude (Y)")
+plt.title("Distribución espacial - Train vs Test (Random Forest)")
+plt.legend()
+plt.grid(True)
+plt.savefig("graficos/distribucion_espacial_RF.png", dpi=300, bbox_inches="tight")
+plt.close()
