@@ -1,62 +1,100 @@
-# ==========================================
-# 📘 PROYECTO DE TÍTULO - XGBOOST SUPERVISADO (FINAL)
-# ==========================================
-import os
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-from sklearn.model_selection import RepeatedKFold, train_test_split
-from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
-from xgboost import XGBRegressor, plot_importance
-import optuna
+# ============================================================
+# 📘 PROYECTO DE TÍTULO
+# ============================================================
+
 import warnings
 warnings.filterwarnings("ignore")
 
-# ==========================================
-# 🧩 CARGA DE DATOS
-# ==========================================
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split, RepeatedKFold
+from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
+
+from xgboost import XGBRegressor
+import optuna
+
+
+# ============================================================
+# 2. CARGA DE DATOS
+# ============================================================
 df = pd.read_excel("base-de-datos.xlsx")
 
-features_base = [
+
+# ============================================================
+# 3. DEFINICIÓN DE VARIABLES
+# ============================================================
+target = "Li_icpms"
+
+base_numeric_features = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
     "MgO","CaO","Na2O","K2O","P2O5",
     "Longitude (X)", "Latitude (Y)"
 ]
 
-categorical_cols = ["Geologycal_age","Sample_type","Rock_type"]
-target = "Li_icpms"
+trace_features = [
+    "Th_icpms","U_icpms","Rb_icpms","Cs_icpms",
+    "Nb_icpms","Ta_icpms","Pb_icpms",
+    "Ba_icpms","Sr_icpms","Zr_icpms"
+]
 
-# ==========================================
-# 🧼 NORMALIZACIÓN DE CATEGÓRICAS
-# ==========================================
+categorical_cols = [
+    "Geologycal_age","Sample_type",
+    "Rock_type","Arc","Domain"
+]
+
+age_col = "Age  (Ma)"
+use_age = False
+if age_col in df.columns and df[age_col].isna().mean() < 0.5:
+    df[age_col] = df[age_col].fillna(df[age_col].median())
+    use_age = True
+
+features_base = base_numeric_features + trace_features
+if use_age:
+    features_base.append(age_col)
+
+base_for_fe = base_numeric_features.copy()
+if use_age:
+    base_for_fe.append(age_col)
+
+
+# ============================================================
+# 4. LIMPIEZA Y NORMALIZACIÓN DE CATEGÓRICAS
+# ============================================================
 for col in categorical_cols:
-    df[col] = df[col].astype(str).str.strip().str.lower()
-    df[col] = df[col].fillna("unknown")
+    df[col] = (
+        df[col]
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        .fillna("unknown")
+    )
 
-# ==========================================
-# 🗂 AGRUPACIONES GEO-LÓGICAS
-# ==========================================
+
+# ============================================================
+# 5. AGRUPACIONES GEOLÓGICAS
+# ============================================================
 age_map = {
     "devonian":"paleozoic","carboniferous":"paleozoic","permian":"paleozoic",
     "jurassic":"mesozoic","cretaceous":"mesozoic",
     "paleogene":"cenozoic","miocene":"cenozoic",
     "upper miocene":"cenozoic","lower miocene":"cenozoic",
     "middle miocene":"cenozoic","mio-pliocene":"cenozoic",
-    "pliocene":"cenozoic","upper pliocene":"cenozoic",
-    "lower pliocene":"cenozoic","quaternary":"cenozoic"
+    "pliocene":"cenozoic","quaternary":"cenozoic"
 }
 df["Geologycal_age"] = df["Geologycal_age"].apply(lambda x: age_map.get(x, "unknown"))
 
 def map_rock(rt):
     if any(w in rt for w in ["andesite","basalt","dacite","rhyolite","lava"]):
         return "volcanic"
-    if "tuff" in rt or "ignim" in rt or "pyro" in rt:
+    if any(w in rt for w in ["tuff","ignim","pyro"]):
         return "pyroclastic"
-    if any(w in rt for w in ["granite","granodior","gabbro","diorite","monzon","tonalit"]):
+    if any(w in rt for w in ["granite","granodior","gabbro","diorite","tonalite"]):
         return "plutonic"
-    if any(w in rt for w in ["gneiss","amphibolite","granulite","serpentinite"]):
+    if any(w in rt for w in ["gneiss","amphibolite","granulite"]):
         return "metamorphic"
     if "sediment" in rt:
         return "sedimentary"
@@ -78,32 +116,35 @@ def map_sample(st):
 
 df["Sample_type"] = df["Sample_type"].apply(map_sample)
 
-# ==========================================
-# ✂️ OUTLIERS DE LITIO
-# ==========================================
+
+# ============================================================
+# 6. ELIMINACIÓN DE OUTLIERS
+# ============================================================
 p_low, p_high = df[target].quantile([0.025, 0.975])
-df_clean = df[(df[target] >= p_low) & (df[target] <= p_high)]
+df = df[(df[target] >= p_low) & (df[target] <= p_high)]
 
-# ==========================================
-# DIVISIÓN ETIQUETADOS
-# ==========================================
-df_labeled = df_clean[df_clean[target].notnull()].reset_index(drop=True)
+if "SUM (no water)" in df.columns:
+    df = df[(df["SUM (no water)"] >= 94) & (df["SUM (no water)"] <= 102)]
 
-# ==========================================
-# 🟧 RESERVA DE TEST EXTERNO
-# ==========================================
-X_full = df_labeled[features_base + categorical_cols].copy()
-y_full = df_labeled[target].copy()
+
+# ============================================================
+# 7. SELECCIÓN DE DATOS ETIQUETADOS Y TEST EXTERNO
+# ============================================================
+df_labeled = df[df[target].notnull()].reset_index(drop=True)
+
+X = df_labeled[features_base + categorical_cols]
+y = df_labeled[target]
 
 X_train, X_test, y_train, y_test = train_test_split(
-    X_full, y_full, test_size=50, random_state=42
+    X, y, test_size=50, random_state=42
 )
 
-print(f"🔧 Muestras para entrenamiento: {len(X_train)}")
+print(f"🔧 Muestras de entrenamiento: {len(X_train)}")
 
-# ==========================================
-# 🔤 ONE-HOT ENCODING
-# ==========================================
+
+# ============================================================
+# 8. ONE-HOT ENCODING
+# ============================================================
 preprocessor = ColumnTransformer(
     transformers=[
         ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), categorical_cols)
@@ -111,142 +152,129 @@ preprocessor = ColumnTransformer(
     remainder="passthrough"
 )
 
-preprocessor.fit(X_train)
-
-X_train_encoded = preprocessor.transform(X_train)
-X_test_encoded  = preprocessor.transform(X_test)
+X_train_enc = preprocessor.fit_transform(X_train)
+X_test_enc  = preprocessor.transform(X_test)
 
 ohe_features = preprocessor.named_transformers_["cat"].get_feature_names_out(categorical_cols)
-num_features = [col for col in X_train.columns if col not in categorical_cols]
+num_features = [c for c in X_train.columns if c not in categorical_cols]
 feature_names = list(ohe_features) + num_features
 
-X_train = pd.DataFrame(X_train_encoded, columns=feature_names)
-X_test  = pd.DataFrame(X_test_encoded,  columns=feature_names)
+X_train = pd.DataFrame(X_train_enc, columns=feature_names)
+X_test  = pd.DataFrame(X_test_enc, columns=feature_names)
 
-# ==========================================
-# FEATURE ENGINEERING CORREGIDO
-# ==========================================
+
+# ============================================================
+# 9. INGENIERÍA DE CARACTERÍSTICAS
+# ============================================================
 def add_interactions(df_temp):
     df_temp = df_temp.copy()
 
-    df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
-    df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
-    df_temp["P2O5_SiO2"] = df_temp["P2O5"] * df_temp["SiO2"]
+    for col in df_temp.columns:
+        df_temp[col] = pd.to_numeric(df_temp[col], errors="ignore")
 
-    for col in features_base:
-        df_temp[f"{col}_log"] = np.log1p(df_temp[col])
-        df_temp[f"{col}_sq"] = df_temp[col] ** 2
+    if {"SiO2","Al2O3"}.issubset(df_temp.columns):
+        df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
 
-    if "Longitude (X)" in df_temp.columns and "Latitude (Y)" in df_temp.columns:
-        df_temp["Lon_sq"] = df_temp["Longitude (X)"] ** 2
-        df_temp["Lat_sq"] = df_temp["Latitude (Y)"] ** 2
-        df_temp["Lon_Lat_ratio"] = df_temp["Longitude (X)"] / (df_temp["Latitude (Y)"] + 1e-6)
+    if {"Fe2O3","MgO"}.issubset(df_temp.columns):
+        df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
+
+    if {"P2O5","SiO2"}.issubset(df_temp.columns):
+        df_temp["P2O5_SiO2"] = df_temp["P2O5"] * df_temp["SiO2"]
+
+    for col in base_for_fe:
+        if col in df_temp.columns:
+            s = pd.to_numeric(df_temp[col], errors="coerce").fillna(0)
+            df_temp[f"{col}_log"] = np.log1p(s)
+            df_temp[f"{col}_sq"] = s ** 2
+
+    if {"Longitude (X)","Latitude (Y)"}.issubset(df_temp.columns):
+        lon = df_temp["Longitude (X)"]
+        lat = df_temp["Latitude (Y)"]
+        df_temp["Lon_sq"] = lon ** 2
+        df_temp["Lat_sq"] = lat ** 2
+        df_temp["Lon_Lat_ratio"] = lon / (lat + 1e-6)
 
     return df_temp
 
 X_train = add_interactions(X_train)
-X_test = add_interactions(X_test)
+X_test  = add_interactions(X_test)
 
-features = X_train.columns.tolist()
 
-# ==========================================
-# 🧠 OPTUNA TUNING
-# ==========================================
-print("\n🔧 OPTIMIZANDO MODELO...")
-
+# ============================================================
+# 10. OPTIMIZACIÓN DE HIPERPARÁMETROS (OPTUNA + XGBOOST)
+# ============================================================
 def objective(trial):
+
     params = {
-        "objective": "reg:squarederror",
-        "max_depth": trial.suggest_int("max_depth", 4, 12),
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.10),
-        "n_estimators": trial.suggest_int("n_estimators", 600, 2200),
+        "n_estimators": trial.suggest_int("n_estimators", 300, 1500),
+        "max_depth": trial.suggest_int("max_depth", 3, 10),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
         "subsample": trial.suggest_float("subsample", 0.6, 1.0),
         "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
-        "reg_alpha": 0,
-        "reg_lambda": 1,
-        "gamma": 0,
-        "min_child_weight": 1,
+        "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
+        "gamma": trial.suggest_float("gamma", 0, 5),
+        "reg_alpha": trial.suggest_float("reg_alpha", 0, 5),
+        "reg_lambda": trial.suggest_float("reg_lambda", 1, 10),
+        "objective": "reg:squarederror",
         "random_state": 42,
         "n_jobs": -1
     }
 
     model = XGBRegressor(**params)
-    kf = RepeatedKFold(n_splits=3, n_repeats=2, random_state=42)
-    rmse_list = []
 
-    for tr, vl in kf.split(X_train):
-        model.fit(X_train.iloc[tr], y_train.iloc[tr])
+    rkf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
+    rmse = []
+
+    for tr, vl in rkf.split(X_train):
+        model.fit(X_train.iloc[tr], y_train.iloc[tr], verbose=False)
         pred = model.predict(X_train.iloc[vl])
-        rmse_list.append(np.sqrt(mean_squared_error(y_train.iloc[vl], pred)))
+        rmse.append(np.sqrt(mean_squared_error(y_train.iloc[vl], pred)))
 
-    return np.mean(rmse_list)
+    return np.mean(rmse)
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=30)
+study.optimize(objective, n_trials=25)
 
 best_params = study.best_params
-print("\n🎯 Mejores parámetros:", best_params)
+print("🎯 Mejores parámetros:", best_params)
 
-# ==========================================
-# 🚀 ENTRENAMIENTO FINAL
-# ==========================================
+
+# ============================================================
+# 11. ENTRENAMIENTO FINAL DEL MODELO
+# ============================================================
 model = XGBRegressor(**best_params)
 model.fit(X_train, y_train)
 
-# ==========================================
-# 📈 EVALUACIÓN FINAL
-# ==========================================
-y_test_pred = model.predict(X_test)
 
-print("\n🧪 RESULTADOS SOBRE TEST EXTERNO")
-print(f"📘 R² Test: {r2_score(y_test, y_test_pred):.3f}")
-print(f"📉 RMSE Test: {np.sqrt(mean_squared_error(y_test, y_test_pred)):.3f}")
+# ============================================================
+# 12. EVALUACIÓN SOBRE TEST EXTERNO
+# ============================================================
+y_pred = model.predict(X_test)
 
-df_compare = pd.DataFrame({
-    "Actual": y_test.reset_index(drop=True),
-    "Predicted": pd.Series(y_test_pred).round(4)
-})
-print("\nValores reales vs predichos:")
-print(df_compare.head(20).to_string(index=False))
+print("\n🧪 RESULTADOS FINALES (XGBoost)")
+print(f"R²  : {r2_score(y_test, y_pred):.3f}")
+print(f"RMSE: {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
 
-# Crear carpeta si no existe
-os.makedirs("graficos", exist_ok=True)
 
-# Gráfico Real vs Predicho
+# ============================================================
+# 13. GRÁFICO REAL VS PREDICHO
+# ============================================================
 plt.figure(figsize=(8,8))
-plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
-mn = min(y_test.min(), y_test_pred.min())
-mx = max(y_test.max(), y_test_pred.max())
-plt.plot([mn, mx], [mn, mx], 'r--')
-plt.xlabel("Li Real (Test)")
-plt.ylabel("Li Predicho (Test)")
-plt.title("Evaluación Final - XGBoost")
+plt.scatter(y_test, y_pred, alpha=0.7)
+mn, mx = min(y_test.min(), y_pred.min()), max(y_test.max(), y_pred.max())
+plt.plot([mn, mx], [mn, mx], "r--")
+plt.xlabel("Li real")
+plt.ylabel("Li predicho")
+plt.title("XGBoost – Real vs Predicho")
 plt.grid(alpha=0.3)
-plt.savefig("graficos/real vs predicho_XG.png", dpi=300, bbox_inches="tight")
-plt.close()
+plt.show()
 
-# ==========================================
-# 📊 IMPORTANCIA DE VARIABLES
-# ==========================================
 
+# ============================================================
+# 14. IMPORTANCIA DE VARIABLES
+# ============================================================
 plt.figure(figsize=(14,8))
-plot_importance(model, max_num_features=25)
-plt.title("Importancia de Variables - XGBoost Final Supervisado")
-plt.savefig("graficos/importancia_variables_XG.png", dpi=300, bbox_inches="tight")
-plt.close()
-
-# ==========================================
-# 🌍 MAPA ESPACIAL – XGBOOST
-# ==========================================
-plt.figure(figsize=(8,6))
-plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
-            c="blue", label="Training", alpha=0.6)
-plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
-            c="red", label="Testing", alpha=0.8)
-plt.xlabel("Longitude (X)")
-plt.ylabel("Latitude (Y)")
-plt.title("Distribución espacial - Train vs Test (XGBoost)")
-plt.legend()
-plt.grid(True)
-plt.savefig("graficos/distribucion_espacial_XG.png", dpi=300, bbox_inches="tight")
-plt.close()
+imp = pd.Series(model.feature_importances_, index=X_train.columns)
+imp.sort_values(ascending=False).head(25).plot(kind="bar")
+plt.title("Importancia de Variables – XGBoost")
+plt.show()

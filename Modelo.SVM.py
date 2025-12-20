@@ -1,65 +1,106 @@
-# ==========================================
-# 📘 PROYECTO DE TÍTULO - MODELO SVR (SVM REGRESSOR)
-# ==========================================
+# ============================================================
+# 📘 PROYECTO DE TÍTULO
+# Estimación de Li ICPMS mediante Support Vector Regression (SVR)
+# ============================================================
 
-import pandas as pd
-import os
-import numpy as np
-import matplotlib.pyplot as plt
-from sklearn.model_selection import RepeatedKFold, train_test_split
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.svm import SVR
-from sklearn.impute import SimpleImputer
-import optuna
+
+# ============================================================
+# 1. IMPORTACIÓN DE LIBRERÍAS
+# ============================================================
 import warnings
 warnings.filterwarnings("ignore")
 
-# ==========================================
-# 🧩 CARGA DE DATOS
-# ==========================================
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split, RepeatedKFold
+from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.svm import SVR
+
+import optuna
+
+
+# ============================================================
+# 2. CARGA DE DATOS
+# ============================================================
 df = pd.read_excel("base-de-datos.xlsx")
 
-features_base = [
+
+# ============================================================
+# 3. DEFINICIÓN DE VARIABLES
+# ============================================================
+target = "Li_icpms"
+
+base_numeric_features = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
     "MgO","CaO","Na2O","K2O","P2O5",
     "Longitude (X)", "Latitude (Y)"
 ]
 
-categorical_cols = ["Geologycal_age","Sample_type","Rock_type"]
-target = "Li_icpms"
+trace_features = [
+    "Th_icpms","U_icpms","Rb_icpms","Cs_icpms",
+    "Nb_icpms","Ta_icpms","Pb_icpms",
+    "Ba_icpms","Sr_icpms","Zr_icpms"
+]
 
-# ==========================================
-# 🧼 NORMALIZACIÓN DE CATEGÓRICAS
-# ==========================================
+categorical_cols = [
+    "Geologycal_age","Sample_type",
+    "Rock_type","Arc","Domain"
+]
+
+age_col = "Age  (Ma)"
+use_age = False
+if age_col in df.columns and df[age_col].isna().mean() < 0.5:
+    df[age_col] = df[age_col].fillna(df[age_col].median())
+    use_age = True
+
+features_base = base_numeric_features + trace_features
+if use_age:
+    features_base.append(age_col)
+
+base_for_fe = base_numeric_features.copy()
+if use_age:
+    base_for_fe.append(age_col)
+
+
+# ============================================================
+# 4. LIMPIEZA Y NORMALIZACIÓN DE CATEGÓRICAS
+# ============================================================
 for col in categorical_cols:
-    df[col] = df[col].astype(str).str.strip().str.lower()
-    df[col] = df[col].fillna("unknown")
+    df[col] = (
+        df[col]
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        .fillna("unknown")
+    )
 
-# ==========================================
-# 🗂 AGRUPACIONES GEO-LÓGICAS
-# ==========================================
+
+# ============================================================
+# 5. AGRUPACIONES GEOLÓGICAS
+# ============================================================
 age_map = {
     "devonian":"paleozoic","carboniferous":"paleozoic","permian":"paleozoic",
     "jurassic":"mesozoic","cretaceous":"mesozoic",
     "paleogene":"cenozoic","miocene":"cenozoic",
     "upper miocene":"cenozoic","lower miocene":"cenozoic",
     "middle miocene":"cenozoic","mio-pliocene":"cenozoic",
-    "pliocene":"cenozoic","upper pliocene":"cenozoic",
-    "lower pliocene":"cenozoic","quaternary":"cenozoic"
+    "pliocene":"cenozoic","quaternary":"cenozoic"
 }
 df["Geologycal_age"] = df["Geologycal_age"].apply(lambda x: age_map.get(x, "unknown"))
 
 def map_rock(rt):
     if any(w in rt for w in ["andesite","basalt","dacite","rhyolite","lava"]):
         return "volcanic"
-    if "tuff" in rt or "ignim" in rt or "pyro" in rt:
+    if any(w in rt for w in ["tuff","ignim","pyro"]):
         return "pyroclastic"
-    if any(w in rt for w in ["granite","granodior","gabbro","diorite","monzon","tonalit"]):
+    if any(w in rt for w in ["granite","granodior","gabbro","diorite","tonalite"]):
         return "plutonic"
-    if any(w in rt for w in ["gneiss","amphibolite","granulite","serpentinite"]):
+    if any(w in rt for w in ["gneiss","amphibolite","granulite"]):
         return "metamorphic"
     if "sediment" in rt:
         return "sedimentary"
@@ -81,165 +122,139 @@ def map_sample(st):
 
 df["Sample_type"] = df["Sample_type"].apply(map_sample)
 
-# ==========================================
-# ✂️ OUTLIERS DE LITIO
-# ==========================================
+
+# ============================================================
+# 6. ELIMINACIÓN DE OUTLIERS
+# ============================================================
 p_low, p_high = df[target].quantile([0.025, 0.975])
-df_clean = df[(df[target] >= p_low) & (df[target] <= p_high)]
+df = df[(df[target] >= p_low) & (df[target] <= p_high)]
 
-# ==========================================
-# ETIQUETADOS
-# ==========================================
-df_labeled = df_clean[df_clean[target].notnull()].reset_index(drop=True)
+if "SUM (no water)" in df.columns:
+    df = df[(df["SUM (no water)"] >= 94) & (df["SUM (no water)"] <= 102)]
 
-# ==========================================
-# RESERVA TEST EXTERNO
-# ==========================================
-X_full = df_labeled[features_base + categorical_cols].copy()
-y_full = df_labeled[target].copy()
 
-# ==========================================
-# FEATURE INTERACTIONS
-# ==========================================
-def add_interactions_df(df_temp):
-    df_temp = df_temp.copy()
-    df_temp["SiO2_Al2O3"]   = df_temp["SiO2"] * df_temp["Al2O3"]
-    df_temp["Fe2O3_MgO"]    = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
-    df_temp["P2O5_SiO2"]    = df_temp["P2O5"] * df_temp["SiO2"]
-    return df_temp
+# ============================================================
+# 7. SELECCIÓN DE DATOS ETIQUETADOS Y TEST EXTERNO
+# ============================================================
+df_labeled = df[df[target].notnull()].reset_index(drop=True)
 
-X_full = add_interactions_df(X_full)
-
-interaction_cols = ["SiO2_Al2O3","Fe2O3_MgO","P2O5_SiO2"]
+X = df_labeled[features_base + categorical_cols]
+y = df_labeled[target]
 
 X_train, X_test, y_train, y_test = train_test_split(
-    X_full, y_full, test_size=50, random_state=42
+    X, y, test_size=50, random_state=42
 )
 
 print(f"🔧 Muestras de entrenamiento: {len(X_train)}")
 
-# ==========================================
-# PIPELINE: IMPUTER + OHE + SCALER
-# ==========================================
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("cat", Pipeline([
-            ("imputer", SimpleImputer(strategy="most_frequent")),
-            ("ohe", OneHotEncoder(handle_unknown="ignore"))
-        ]), categorical_cols),
 
-        ("num", Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler())
-        ]), features_base + interaction_cols)
+# ============================================================
+# 8. ONE-HOT ENCODING
+# ============================================================
+ohe = ColumnTransformer(
+    transformers=[
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), categorical_cols)
     ],
-    remainder="drop"
+    remainder="passthrough"
 )
 
-# ==========================================
-# OPTUNA PARA SVR
-# ==========================================
-print("\n🔧 Optimizando modelo SVR...")
+X_train = pd.DataFrame(
+    ohe.fit_transform(X_train),
+    columns=ohe.get_feature_names_out(),
+    index=X_train.index
+)
 
+X_test = pd.DataFrame(
+    ohe.transform(X_test),
+    columns=ohe.get_feature_names_out(),
+    index=X_test.index
+)
+
+
+# ============================================================
+# 9. INGENIERÍA DE CARACTERÍSTICAS
+# ============================================================
+def add_interactions(df_temp):
+    df_temp = df_temp.apply(pd.to_numeric, errors="coerce")
+
+    if {"SiO2","Al2O3"}.issubset(df_temp.columns):
+        df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
+
+    if {"Fe2O3","MgO"}.issubset(df_temp.columns):
+        df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
+
+    for col in base_for_fe:
+        if col in df_temp.columns:
+            s = df_temp[col].fillna(0)
+            df_temp[f"{col}_log"] = np.log1p(s)
+            df_temp[f"{col}_sq"] = s ** 2
+
+    return df_temp
+
+X_train = add_interactions(X_train)
+X_test  = add_interactions(X_test)
+
+
+# ============================================================
+# 10. IMPUTACIÓN + ESCALADO (CLAVE PARA SVM)
+# ============================================================
+imputer = SimpleImputer(strategy="median", keep_empty_features=True)
+scaler = StandardScaler()
+
+X_train = pd.DataFrame(
+    scaler.fit_transform(imputer.fit_transform(X_train)),
+    columns=X_train.columns,
+    index=X_train.index
+)
+
+X_test = pd.DataFrame(
+    scaler.transform(imputer.transform(X_test)),
+    columns=X_test.columns,
+    index=X_test.index
+)
+
+
+# ============================================================
+# 11. OPTUNA + SVR
+# ============================================================
 def objective(trial):
-    C = trial.suggest_float("C", 0.5, 50)
-    epsilon = trial.suggest_float("epsilon", 0.01, 2)
-    gamma = trial.suggest_float("gamma", 1e-4, 1e-1, log=True)
 
-    svr = SVR(kernel="rbf", C=C, epsilon=epsilon, gamma=gamma)
+    model = SVR(
+        C=trial.suggest_float("C", 0.1, 100, log=True),
+        epsilon=trial.suggest_float("epsilon", 0.001, 1.0, log=True),
+        gamma=trial.suggest_float("gamma", 1e-4, 1e-1, log=True),
+        kernel="rbf"
+    )
 
-    pipe = Pipeline([
-        ("pre", preprocessor),
-        ("svr", svr)
-    ])
-
-    kf = RepeatedKFold(n_splits=3, n_repeats=2, random_state=42)
+    rkf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
     rmse = []
 
-    for tr, vl in kf.split(X_train):
-        pipe.fit(X_train.iloc[tr], y_train.iloc[tr])
-        pred = pipe.predict(X_train.iloc[vl])
+    for tr, vl in rkf.split(X_train):
+        model.fit(X_train.iloc[tr], y_train.iloc[tr])
+        pred = model.predict(X_train.iloc[vl])
         rmse.append(np.sqrt(mean_squared_error(y_train.iloc[vl], pred)))
 
     return np.mean(rmse)
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=40)
+study.optimize(objective, n_trials=25)
 
 best_params = study.best_params
-print("\n🎯 Mejores parámetros encontrados:", best_params)
+print("🎯 Mejores parámetros (SVR):", best_params)
 
-# ==========================================
-# ENTRENAMIENTO FINAL
-# ==========================================
-model = Pipeline([
-    ("pre", preprocessor),
-    ("svr", SVR(kernel="rbf", **best_params))
-])
 
+# ============================================================
+# 12. ENTRENAMIENTO FINAL
+# ============================================================
+model = SVR(**best_params)
 model.fit(X_train, y_train)
 
-# ==========================================
-# EVALUACIÓN DEL MODELO
-# ==========================================
+
+# ============================================================
+# 13. EVALUACIÓN FINAL
+# ============================================================
 y_pred = model.predict(X_test)
 
-print("\n🧪 RESULTADOS SOBRE TEST EXTERNO")
-print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
-print(f"📉 RMSE Test: {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
-
-# Comparación real vs predicho
-df_compare = pd.DataFrame({
-    "Actual": y_test.reset_index(drop=True),
-    "Predicted": pd.Series(y_pred).round(4)
-})
-print("\nValores reales vs predichos:")
-print(df_compare.head(20).to_string(index=False))
-
-# Crear carpeta si no existe
-os.makedirs("graficos", exist_ok=True)
-
-# Gráfico Real vs Predicho
-plt.figure(figsize=(8,8))
-plt.scatter(y_test, y_pred, alpha=0.7, edgecolor='k')
-mn = min(y_test.min(), y_pred.min())
-mx = max(y_test.max(), y_pred.max())
-plt.plot([mn, mx], [mn, mx], 'r--')
-plt.xlabel("Li Real (Test)")
-plt.ylabel("Li Predicho (Test)")
-plt.title("Evaluación Final - SVR")
-plt.grid(alpha=0.3)
-plt.savefig("graficos/real vs predicho_SVM.png", dpi=300, bbox_inches="tight")
-plt.close()
-
-# ==========================================
-# 📊 IMPORTANCIA DE VARIABLES
-# ==========================================
-
-from sklearn.inspection import permutation_importance
-
-result = permutation_importance(model, X_test, y_test, n_repeats=10, random_state=42)
-importances = pd.Series(result.importances_mean, index=X_train.columns)
-
-plt.figure(figsize=(14,8))
-importances.sort_values(ascending=False).head(25).plot(kind="bar")
-plt.title("Importancia de Variables - SVR (Permutation Importance)")
-plt.savefig("graficos/importancia_variables_SVM.png", dpi=300, bbox_inches="tight")
-plt.close() 
-
-# ==========================================
-# 🌍 MAPA ESPACIAL – SVM
-# ==========================================
-plt.figure(figsize=(8,6))
-plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
-            c="blue", label="Training", alpha=0.6)
-plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
-            c="red", label="Testing", alpha=0.8)
-plt.xlabel("Longitude (X)")
-plt.ylabel("Latitude (Y)")
-plt.title("Distribución espacial - Train vs Test (SVM)")
-plt.legend()
-plt.grid(True)
-plt.savefig("graficos/distribucion_espacial_SVM.png", dpi=300, bbox_inches="tight")
-plt.close()
-
+print("\n🧪 RESULTADOS FINALES (SVR)")
+print(f"R²  : {r2_score(y_test, y_pred):.3f}")
+print(f"RMSE: {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")

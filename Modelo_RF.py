@@ -1,9 +1,8 @@
 # ==========================================
-# 📘 PROYECTO DE TÍTULO - RANDOM FOREST REGRESSOR (FINAL)
+# 📘 PROYECTO DE TÍTULO - RANDOM FOREST SUPERVISADO (FINAL)
 # ==========================================
-
-import pandas as pd
 import os
+import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.model_selection import RepeatedKFold, train_test_split
@@ -18,16 +17,49 @@ warnings.filterwarnings("ignore")
 # ==========================================
 # 🧩 CARGA DE DATOS
 # ==========================================
-df = pd.read_excel("base-de-datos.xlsx")  # :contentReference[oaicite:0]{index=0}
+df = pd.read_excel("base-de-datos.xlsx")
 
-# Variables base
-features_base = [
+# ============================
+# 📐 DEFINICIÓN DE FEATURES
+# ============================
+# Variables numéricas base (óxidos + coordenadas)
+base_numeric_features = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
     "MgO","CaO","Na2O","K2O","P2O5",
     "Longitude (X)", "Latitude (Y)"
 ]
 
-categorical_cols = ["Geologycal_age","Sample_type","Rock_type"]
+# Trazas NO relacionadas a tierras raras (permitidas como predictores)
+trace_features = [
+    "Th_icpms","U_icpms",
+    "Rb_icpms","Cs_icpms",
+    "Nb_icpms","Ta_icpms",
+    "Pb_icpms","Ba_icpms",
+    "Sr_icpms","Zr_icpms"
+]
+
+# Edad numérica (Ma) — se usa solo si no tiene demasiados NaN
+age_col = "Age  (Ma)"
+use_age = False
+if age_col in df.columns:
+    missing_ratio = df[age_col].isna().mean()
+    if missing_ratio < 0.5:
+        df[age_col] = df[age_col].fillna(df[age_col].median())
+        use_age = True
+
+# Armado final de features numéricas básicas
+features_base = base_numeric_features + trace_features
+if use_age:
+    features_base.append(age_col)
+
+# Conjunto reducido para generar interacciones (sin trazas)
+base_for_fe = base_numeric_features.copy()
+if use_age:
+    base_for_fe.append(age_col)
+
+# Categóricas principales (incluyendo contexto tectónico)
+categorical_cols = ["Geologycal_age","Sample_type","Rock_type","Arc","Domain"]
+
 target = "Li_icpms"
 
 # ==========================================
@@ -65,6 +97,7 @@ def map_rock(rt):
     if "porphyr" in rt:
         return "porphyry"
     return "other"
+
 df["Rock_type"] = df["Rock_type"].apply(map_rock)
 
 def map_sample(st):
@@ -76,6 +109,7 @@ def map_sample(st):
     if any(w in st for w in ["gneiss","amphib","metam"]): return "metamorphic"
     if any(w in st for w in ["fm","formation","grupo","group"]): return "geologic_unit"
     return "other"
+
 df["Sample_type"] = df["Sample_type"].apply(map_sample)
 
 # ==========================================
@@ -83,6 +117,13 @@ df["Sample_type"] = df["Sample_type"].apply(map_sample)
 # ==========================================
 p_low, p_high = df[target].quantile([0.025, 0.975])
 df_clean = df[(df[target] >= p_low) & (df[target] <= p_high)]
+
+# Filtro adicional por balance de óxidos (SUM (no water))
+if "SUM (no water)" in df_clean.columns:
+    df_clean = df_clean[
+        (df_clean["SUM (no water)"] >= 94) &
+        (df_clean["SUM (no water)"] <= 102)
+    ]
 
 # ==========================================
 # DIVISIÓN ETIQUETADOS
@@ -113,15 +154,15 @@ preprocessor = ColumnTransformer(
 
 preprocessor.fit(X_train)
 
-X_train = preprocessor.transform(X_train)
-X_test  = preprocessor.transform(X_test)
+X_train_encoded = preprocessor.transform(X_train)
+X_test_encoded  = preprocessor.transform(X_test)
 
 ohe_features = preprocessor.named_transformers_["cat"].get_feature_names_out(categorical_cols)
-num_features = [col for col in X_full.columns if col not in categorical_cols]
+num_features = [col for col in X_train.columns if col not in categorical_cols]
 feature_names = list(ohe_features) + num_features
 
-X_train = pd.DataFrame(X_train, columns=feature_names)
-X_test  = pd.DataFrame(X_test,  columns=feature_names)
+X_train = pd.DataFrame(X_train_encoded, columns=feature_names)
+X_test  = pd.DataFrame(X_test_encoded,  columns=feature_names)
 
 # ==========================================
 # FEATURE ENGINEERING
@@ -129,51 +170,79 @@ X_test  = pd.DataFrame(X_test,  columns=feature_names)
 def add_interactions(df_temp):
     df_temp = df_temp.copy()
 
-    df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
-    df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
-    df_temp["P2O5_SiO2"] = df_temp["P2O5"] * df_temp["SiO2"]
+    # 1) Asegurar que las columnas numéricas son numéricas
+    for col in df_temp.columns:
+        df_temp[col] = pd.to_numeric(df_temp[col], errors="ignore")
 
-    for col in features_base:
-        df_temp[f"{col}_log"] = np.log1p(df_temp[col])
-        df_temp[f"{col}_sq"] = df_temp[col] ** 2
+    # 2) Interacciones geoquímicas básicas
+    safe_cols = set(df_temp.columns)
 
-    df_temp["Lon_sq"] = df_temp["Longitude (X)"] ** 2
-    df_temp["Lat_sq"] = df_temp["Latitude (Y)"] ** 2
-    df_temp["Lon_Lat_ratio"] = df_temp["Longitude (X)"] / (df_temp["Latitude (Y)"] + 1e-6)
+    if {"SiO2","Al2O3"}.issubset(safe_cols):
+        df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
+
+    if {"Fe2O3","MgO"}.issubset(safe_cols):
+        df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
+
+    if {"P2O5","SiO2"}.issubset(safe_cols):
+        df_temp["P2O5_SiO2"] = df_temp["P2O5"] * df_temp["SiO2"]
+
+    # 3) Transformaciones NO lineales (solo óxidos, coords y edad)
+    for col in base_for_fe:
+        if col in df_temp.columns:
+            try:
+                series = pd.to_numeric(df_temp[col], errors="coerce")
+
+                df_temp[f"{col}_log"] = np.log1p(series.fillna(0))
+                df_temp[f"{col}_sq"] = series ** 2
+
+            except Exception as e:
+                print(f"⚠ Se omitió columna {col} en transformaciones: {e}")
+                continue
+
+    # 4) Relaciones espaciales
+    if "Longitude (X)" in df_temp.columns and "Latitude (Y)" in df_temp.columns:
+        lon = pd.to_numeric(df_temp["Longitude (X)"], errors="coerce").fillna(0)
+        lat = pd.to_numeric(df_temp["Latitude (Y)"], errors="coerce").fillna(0)
+
+        df_temp["Lon_sq"] = lon ** 2
+        df_temp["Lat_sq"] = lat ** 2
+        df_temp["Lon_Lat_ratio"] = lon / (lat + 1e-6)
 
     return df_temp
 
+
 X_train = add_interactions(X_train)
-X_test  = add_interactions(X_test)
+X_test = add_interactions(X_test)
 
 features = X_train.columns.tolist()
 
 # ==========================================
-# 🧠 OPTUNA TUNING (Random Forest)
+# 🧠 OPTUNA TUNING — RANDOM FOREST
 # ==========================================
-print("\n🔧 OPTIMIZANDO RANDOM FOREST...")
+print("\n🔧 OPTIMIZANDO MODELO (Random Forest)...")
 
 def objective(trial):
-    params = {
-        "n_estimators": trial.suggest_int("n_estimators", 400, 1600),
-        "max_depth": trial.suggest_int("max_depth", 6, 30),
-        "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
-        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 5),
 
-        # ❗ SOLO VALORES VÁLIDOS
+    params = {
+        "n_estimators": trial.suggest_int("n_estimators", 300, 1500),
+        "max_depth": trial.suggest_int("max_depth", 4, 20),
+        "min_samples_split": trial.suggest_int("min_samples_split", 2, 20),
+        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 10),
+
+        # ↪ OJO: aquí quitamos 'auto' y permitimos None, que sí es válido
         "max_features": trial.suggest_categorical(
             "max_features",
             ["sqrt", "log2", None]
         ),
 
-        "bootstrap": True,
+        "bootstrap": trial.suggest_categorical("bootstrap", [True, False]),
         "random_state": 42,
         "n_jobs": -1
     }
 
     model = RandomForestRegressor(**params)
 
-    kf = RepeatedKFold(n_splits=3, n_repeats=2, random_state=42)
+    kf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
     rmse_list = []
 
     for tr, vl in kf.split(X_train):
@@ -184,14 +253,15 @@ def objective(trial):
     return np.mean(rmse_list)
 
 
+
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=35)
+study.optimize(objective, n_trials=15)
 
 best_params = study.best_params
-print("\n🎯 Mejores parámetros:", best_params)
+print("\n🎯 Mejores parámetros (RF):", best_params)
 
 # ==========================================
-# 🚀 ENTRENAMIENTO FINAL
+# 🚀 ENTRENAMIENTO FINAL — RANDOM FOREST
 # ==========================================
 model = RandomForestRegressor(**best_params)
 model.fit(X_train, y_train)
@@ -201,19 +271,21 @@ model.fit(X_train, y_train)
 # ==========================================
 y_test_pred = model.predict(X_test)
 
-print("\n🧪 RESULTADOS SOBRE TEST EXTERNO")
+print("\n🧪 RESULTADOS SOBRE TEST EXTERNO (Random Forest)")
 print(f"📘 R² Test: {r2_score(y_test, y_test_pred):.3f}")
 print(f"📉 RMSE Test: {np.sqrt(mean_squared_error(y_test, y_test_pred)):.3f}")
 
 df_compare = pd.DataFrame({
-    "Actual": y_test.reset_index(drop=True),
-    "Predicted": pd.Series(y_test_pred).round(4)
-})
-print("\nValores reales vs predichos:")
-print(df_compare.head(20).to_string(index=False))
+    "Li_real": y_test,
+    "Li_pred": y_test_pred
+}).reset_index(drop=True)
 
-# Crear carpeta si no existe
-os.makedirs("graficos", exist_ok=True)
+print("\n🔍 Primeras comparaciones real vs predicho:")
+print(df_compare.head(20))
+
+# ==========================================
+# 📊 GRÁFICOS DE VISUALIZACIÓN
+# ==========================================
 
 # Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
@@ -228,6 +300,8 @@ plt.grid(alpha=0.3)
 plt.savefig("graficos/real vs predicho_RF.png", dpi=300, bbox_inches="tight")
 plt.close()
 
+print("\n✅ Gráfico 'Real vs Predicho' guardado")
+
 # ==========================================
 # 📊 IMPORTANCIA DE VARIABLES
 # ==========================================
@@ -238,6 +312,8 @@ importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - Random Forest Final")
 plt.savefig("graficos/importancia_variables_RF.png", dpi=300, bbox_inches="tight")
 plt.close()
+
+print("✅ Gráfico 'Importancia de Variables' guardado")
 
 # ==========================================
 # 🌍 MAPA ESPACIAL – RANDOM FOREST
@@ -254,3 +330,5 @@ plt.legend()
 plt.grid(True)
 plt.savefig("graficos/distribucion_espacial_RF.png", dpi=300, bbox_inches="tight")
 plt.close()
+
+print("✅ Gráfico 'Distribución Espacial' guardado")
