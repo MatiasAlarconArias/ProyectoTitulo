@@ -204,8 +204,6 @@ def add_interactions(df_temp):
         lon = pd.to_numeric(df_temp["Longitude (X)"], errors="coerce").fillna(0)
         lat = pd.to_numeric(df_temp["Latitude (Y)"], errors="coerce").fillna(0)
 
-        df_temp["Lon_sq"] = lon ** 2
-        df_temp["Lat_sq"] = lat ** 2
         df_temp["Lon_Lat_ratio"] = lon / (lat + 1e-6)
 
     return df_temp
@@ -255,7 +253,7 @@ def objective(trial):
 
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=15)
+study.optimize(objective, n_trials=50)
 
 best_params = study.best_params
 print("\n🎯 Mejores parámetros (RF):", best_params)
