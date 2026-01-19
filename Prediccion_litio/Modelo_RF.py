@@ -19,6 +19,31 @@ warnings.filterwarnings("ignore")
 # ==========================================
 df = pd.read_excel("base-de-datos.xlsx")
 
+# FUNCIÓN DE LIMPIEZA ROBUSTA PARA VALORES TIPO '<10'
+def clean_detection_limits(val):
+    if isinstance(val, str):
+        val = val.strip()
+        if val.startswith("<"):
+            try:
+                # Retornar la mitad del límite de detección
+                return float(val.replace("<", "")) / 2
+            except:
+                return np.nan
+        if val.startswith(">"):  # Caso raro pero posible
+             try:
+                return float(val.replace(">", ""))
+             except:
+                return np.nan
+    return val
+
+# Aplicar limpieza a todo el DF para simplificar (o solo a numéricas conocidas)
+# Se aplica map a todo, luego inferencia de tipos
+df = df.applymap(clean_detection_limits)
+
+# Forzar conversión a numérico en columnas que deberían serlo
+# (Se hará más adelante explícitamente en feature definitions, pero ayudamos aquí)
+
+
 # ============================
 # 📐 DEFINICIÓN DE FEATURES
 # ============================
@@ -30,13 +55,18 @@ base_numeric_features = [
 ]
 
 # Trazas NO relacionadas a tierras raras (permitidas como predictores)
+# Se excluyen explícitamente: La, Ce, Pr, Nd, Sm, Eu, Gd, Tb, Dy, Ho, Er, Tm, Yb, Lu, Y (REES) + Co, Ni, Cu
 trace_features = [
     "Th_icpms","U_icpms",
     "Rb_icpms","Cs_icpms",
     "Nb_icpms","Ta_icpms",
     "Pb_icpms","Ba_icpms",
-    "Sr_icpms","Zr_icpms"
+    "Sr_icpms","Zr_icpms",
+    "V_icpms", "Hf_icpms" # Agregados comunes si existen, si no, pandas manejará errores o se limpian
 ]
+
+# Filtrar solo las que existan en el DF para evitar KeyErrors
+trace_features = [c for c in trace_features if c in df.columns]
 
 # Edad numérica (Ma) — se usa solo si no tiene demasiados NaN
 age_col = "Age  (Ma)"
@@ -165,49 +195,39 @@ X_train = pd.DataFrame(X_train_encoded, columns=feature_names)
 X_test  = pd.DataFrame(X_test_encoded,  columns=feature_names)
 
 # ==========================================
-# FEATURE ENGINEERING
+# FEATURE ENGINEERING CON VALIDACIÓN QUÍMICA
 # ==========================================
 def add_interactions(df_temp):
     df_temp = df_temp.copy()
-
-    # 1) Asegurar que las columnas numéricas son numéricas
+    
+    # Asegurar numéricos
     for col in df_temp.columns:
         df_temp[col] = pd.to_numeric(df_temp[col], errors="ignore")
 
-    # 2) Interacciones geoquímicas básicas
     safe_cols = set(df_temp.columns)
 
-    if {"SiO2","Al2O3"}.issubset(safe_cols):
-        df_temp["SiO2_Al2O3"] = df_temp["SiO2"] * df_temp["Al2O3"]
+    # 1. Índice de Alcalinidad (Na2O + K2O)
+    # Importante para distinguir series magmáticas
+    if {"Na2O", "K2O"}.issubset(safe_cols):
+        df_temp["Alkali_Sum"] = df_temp["Na2O"] + df_temp["K2O"]
 
-    if {"Fe2O3","MgO"}.issubset(safe_cols):
-        df_temp["Fe2O3_MgO"] = df_temp["Fe2O3"] / (df_temp["MgO"] + 1e-6)
+    # 2. Número de Magnesio (Mg#) - Proxy usando % peso oxidos
+    # Indica grado de fraccionamiento (mayor Mg# = más primitivo)
+    # Mg# = MgO / (MgO + Fe2O3_t)
+    if {"MgO", "Fe2O3"}.issubset(safe_cols):
+        df_temp["Mg_Number"] = df_temp["MgO"] / (df_temp["MgO"] + df_temp["Fe2O3"] + 1e-6)
 
-    if {"P2O5","SiO2"}.issubset(safe_cols):
-        df_temp["P2O5_SiO2"] = df_temp["P2O5"] * df_temp["SiO2"]
+    # 3. Índice de Saturación de Alúmina (A/CNK) - Proxy usando % peso
+    # A/CNK molar es mejor, pero usando pesos da una aprox útil para clasificación (peraluminoso vs metaluminoso)
+    # Al2O3 / (CaO + Na2O + K2O)
+    if {"Al2O3", "CaO", "Na2O", "K2O"}.issubset(safe_cols):
+        df_temp["A_CNK_proxy"] = df_temp["Al2O3"] / (df_temp["CaO"] + df_temp["Na2O"] + df_temp["K2O"] + 1e-6)
 
-    # 3) Transformaciones NO lineales (solo óxidos, coords y edad)
-    for col in base_for_fe:
-        if col in df_temp.columns:
-            try:
-                series = pd.to_numeric(df_temp[col], errors="coerce")
-
-                df_temp[f"{col}_log"] = np.log1p(series.fillna(0))
-                df_temp[f"{col}_sq"] = series ** 2
-
-            except Exception as e:
-                print(f"⚠ Se omitió columna {col} en transformaciones: {e}")
-                continue
-
-    # 4) Relaciones espaciales
-    if "Longitude (X)" in df_temp.columns and "Latitude (Y)" in df_temp.columns:
-        lon = pd.to_numeric(df_temp["Longitude (X)"], errors="coerce").fillna(0)
-        lat = pd.to_numeric(df_temp["Latitude (Y)"], errors="coerce").fillna(0)
-
-        df_temp["Lon_Lat_ratio"] = lon / (lat + 1e-6)
+    # 4. Índice de Diferenciación básico (SiO2 es el principal, pero K2O/MgO ayuda)
+    if {"K2O", "MgO"}.issubset(safe_cols):
+        df_temp["K_Mg_ratio"] = df_temp["K2O"] / (df_temp["MgO"] + 1e-6)
 
     return df_temp
-
 
 X_train = add_interactions(X_train)
 X_test = add_interactions(X_test)
@@ -253,7 +273,7 @@ def objective(trial):
 
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=50)
+study.optimize(objective, n_trials=100)
 
 best_params = study.best_params
 print("\n🎯 Mejores parámetros (RF):", best_params)
