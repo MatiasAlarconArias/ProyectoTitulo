@@ -295,24 +295,70 @@ print(df_compare.head(20))
 
 
 # ============================================================
-# GRÁFICO REAL VS PREDICHO
+# 📊 GRÁFICOS DE VISUALIZACIÓN
 # ============================================================
+import os
+if not os.path.exists("graficos"):
+    os.makedirs("graficos")
+
+# 1. Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
-plt.scatter(y_test, y_test_pred, alpha=0.7)
+plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
 mn, mx = min(y_test.min(), y_test_pred.min()), max(y_test.max(), y_test_pred.max())
 plt.plot([mn, mx], [mn, mx], "r--")
 plt.xlabel("Li real")
 plt.ylabel("Li predicho")
 plt.title("XGBoost – Real vs Predicho")
 plt.grid(alpha=0.3)
+plt.savefig("graficos/real_vs_predicho_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
+plt.close()
+
+print("✅ Gráfico 'Real vs Predicho' guardado")
 
 
-# ============================================================
-# 14. IMPORTANCIA DE VARIABLES
-# ============================================================
+# 2. Importancia de Variables
 plt.figure(figsize=(14,8))
 imp = pd.Series(model.feature_importances_, index=X_train.columns)
 imp.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables – XGBoost")
+plt.grid(axis='y', alpha=0.3)
+plt.savefig("graficos/importancia_variables_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
+plt.close()
+
+print("✅ Gráfico 'Importancia de Variables' guardado")
+
+# 3. Mapa Espacial
+plt.figure(figsize=(8,6))
+plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
+            c="blue", label="Training", alpha=0.6)
+plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
+            c="red", label="Testing", alpha=0.8)
+plt.xlabel("Longitude (X)")
+plt.ylabel("Latitude (Y)")
+plt.title("Distribución espacial - Train vs Test (XGBoost)")
+plt.legend()
+plt.grid(True)
+plt.savefig("graficos/distribucion_espacial_XG.png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("✅ Gráfico 'Distribución Espacial' guardado")
+
+# 4. Matriz de Correlación
+plt.figure(figsize=(12, 10))
+corr = X_train.corr()
+cax = plt.matshow(corr, fignum=1, cmap='coolwarm')
+plt.colorbar(cax)
+# Rotamos etiquetas
+plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
+plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
+plt.title("Matriz de Correlación - Features (XGBoost)", pad=20)
+plt.tight_layout()
+plt.savefig("graficos/correlacion_matrix_XG.png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("✅ Gráfico 'Matriz de Correlación' guardado")
+

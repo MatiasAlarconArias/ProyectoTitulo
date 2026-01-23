@@ -11,6 +11,9 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 import optuna
 from sklearn.impute import SimpleImputer
+from sklearn.inspection import permutation_importance
+import matplotlib.pyplot as plt
+import os
 
 import warnings
 warnings.filterwarnings("ignore")
@@ -199,9 +202,18 @@ X_test  = add_interactions(X_test)
 # ==========================================
 # 🔎 ESCALADO (OBLIGATORIO PARA SVM)
 # ==========================================
+# Guardamos copias sin escalar para el gráfico espacial
+X_train_raw = X_train.copy()
+X_test_raw  = X_test.copy()
+
 scaler = StandardScaler()
+# Obtenemos arrays de vuelta
 X_train = scaler.fit_transform(X_train)
 X_test  = scaler.transform(X_test)
+
+# Reconstituimos DataFrames para mantener nombres de columnas (útil para importancia)
+X_train = pd.DataFrame(X_train, columns=X_train_raw.columns)
+X_test  = pd.DataFrame(X_test, columns=X_test_raw.columns)
 
 # ==========================================
 # 🧠 OPTUNA — SVM (SVR)
@@ -222,8 +234,8 @@ def objective(trial):
     rmse = []
 
     for tr, vl in kf.split(X_train):
-        model.fit(X_train[tr], y_train.iloc[tr])
-        pred = model.predict(X_train[vl])
+        model.fit(X_train.iloc[tr], y_train.iloc[tr])
+        pred = model.predict(X_train.iloc[vl])
         rmse.append(np.sqrt(mean_squared_error(y_train.iloc[vl], pred)))
 
     return np.mean(rmse)
@@ -256,3 +268,84 @@ df_compare = pd.DataFrame({
 
 print("\n🔍 Comparación real vs predicho:")
 print(df_compare.head(20))
+
+# ==========================================
+# 📊 GRÁFICOS DE VISUALIZACIÓN
+# ==========================================
+if not os.path.exists("graficos"):
+    os.makedirs("graficos")
+
+# 1. Real vs Predicho
+plt.figure(figsize=(8,8))
+plt.scatter(y_test, y_pred, alpha=0.7, edgecolor='k')
+mn = min(y_test.min(), y_pred.min())
+mx = max(y_test.max(), y_pred.max())
+plt.plot([mn, mx], [mn, mx], 'r--')
+plt.xlabel("Li Real (Test)")
+plt.ylabel("Li Predicho (Test)")
+plt.title("Evaluación Final - SVM (SVR)")
+plt.grid(alpha=0.3)
+plt.savefig("graficos/real_vs_predicho_SVM.png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("\n✅ Gráfico 'Real vs Predicho' guardado")
+
+# 2. Importancia de Variables (Permutation Importance)
+# SVM con kernel RBF no tiene feature_importances_ nativo.
+print("⏳ Calculando Permutation Importance (puede demorar)...")
+perm_importance = permutation_importance(model, X_test, y_test, n_repeats=10, random_state=42, n_jobs=-1)
+
+sorted_idx = perm_importance.importances_mean.argsort()[::-1]
+# Top 25
+top_25_idx = sorted_idx[:25]
+
+plt.figure(figsize=(14,8))
+plt.bar(range(len(top_25_idx)), perm_importance.importances_mean[top_25_idx], align='center')
+plt.xticks(range(len(top_25_idx)), X_test.columns[top_25_idx], rotation=90)
+plt.title("Permutation Importance - SVM (Top 25)")
+plt.grid(axis='y', alpha=0.3)
+plt.tight_layout()
+plt.savefig("graficos/importancia_variables_SVM.png", dpi=300)
+plt.show()
+plt.close()
+
+print("✅ Gráfico 'Importancia de Variables' guardado")
+
+# 3. Mapa Espacial (Usando datos NO escalados)
+# Necesitamos Longitude (X) y Latitude (Y). Verificamos si existen en las columnas.
+if "Longitude (X)" in X_train_raw.columns and "Latitude (Y)" in X_train_raw.columns:
+    plt.figure(figsize=(8,6))
+    plt.scatter(X_train_raw["Longitude (X)"], X_train_raw["Latitude (Y)"],
+                c="blue", label="Training", alpha=0.6)
+    plt.scatter(X_test_raw["Longitude (X)"], X_test_raw["Latitude (Y)"],
+                c="red", label="Testing", alpha=0.8)
+    plt.xlabel("Longitude (X)")
+    plt.ylabel("Latitude (Y)")
+    plt.title("Distribución espacial - Train vs Test (SVM)")
+    plt.legend()
+    plt.grid(True)
+    plt.savefig("graficos/distribucion_espacial_SVM.png", dpi=300, bbox_inches="tight")
+    plt.show()
+    plt.close()
+    print("✅ Gráfico 'Distribución Espacial' guardado")
+
+else:
+    print("⚠️ No se encontraron columnas de latitud/longitud para el mapa espacial.")
+
+# 4. Matriz de Correlación
+plt.figure(figsize=(12, 10))
+# X_train es un DataFrame (lo convertimos anteriormente), así que .corr() funciona
+corr = X_train.corr()
+cax = plt.matshow(corr, fignum=1, cmap='coolwarm')
+plt.colorbar(cax)
+plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
+plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
+plt.title("Matriz de Correlación - Features (SVM)", pad=20)
+plt.tight_layout()
+plt.savefig("graficos/correlacion_matrix_SVM.png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("✅ Gráfico 'Matriz de Correlación' guardado")
+

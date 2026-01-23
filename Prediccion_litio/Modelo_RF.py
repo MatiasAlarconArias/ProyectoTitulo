@@ -304,6 +304,8 @@ print(df_compare.head(20))
 # ==========================================
 # 📊 GRÁFICOS DE VISUALIZACIÓN
 # ==========================================
+if not os.path.exists("graficos"):
+    os.makedirs("graficos")
 
 # Gráfico Real vs Predicho
 plt.figure(figsize=(8,8))
@@ -316,7 +318,9 @@ plt.ylabel("Li Predicho (Test)")
 plt.title("Evaluación Final - Random Forest")
 plt.grid(alpha=0.3)
 plt.savefig("graficos/real vs predicho_RF.png", dpi=300, bbox_inches="tight")
+plt.show()
 plt.close()
+
 
 print("\n✅ Gráfico 'Real vs Predicho' guardado")
 
@@ -329,7 +333,9 @@ importances = pd.Series(model.feature_importances_, index=X_train.columns)
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - Random Forest Final")
 plt.savefig("graficos/importancia_variables_RF.png", dpi=300, bbox_inches="tight")
+plt.show()
 plt.close()
+
 
 print("✅ Gráfico 'Importancia de Variables' guardado")
 
@@ -347,6 +353,27 @@ plt.title("Distribución espacial - Train vs Test (Random Forest)")
 plt.legend()
 plt.grid(True)
 plt.savefig("graficos/distribucion_espacial_RF.png", dpi=300, bbox_inches="tight")
+plt.show()
 plt.close()
 
+
 print("✅ Gráfico 'Distribución Espacial' guardado")
+
+# 4. Matriz de Correlación
+# Filtramos columnas numéricas para que el gráfico sea legible (opcional, pero recomendado)
+# En este caso usaremos todas las de X_train, pero aumentando el tamaño de la figura si son muchas
+plt.figure(figsize=(12, 10))
+corr = X_train.corr()
+cax = plt.matshow(corr, fignum=1, cmap='coolwarm')
+plt.colorbar(cax)
+# Nombres en ejes con rotación
+plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
+plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
+plt.title("Matriz de Correlación - Features (RF)", pad=20)
+plt.tight_layout()
+plt.savefig("graficos/correlacion_matrix_RF.png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("✅ Gráfico 'Matriz de Correlación' guardado")
+
