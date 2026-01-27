@@ -356,7 +356,7 @@ plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
 plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
 plt.title("Matriz de Correlación - Features (XGBoost)", pad=20)
 plt.tight_layout()
-plt.savefig("graficos/correlacion_matrix_XG.png", dpi=300, bbox_inches="tight")
+plt.savefig("Prediccion_litio/graficos/correlacion_matrix_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
