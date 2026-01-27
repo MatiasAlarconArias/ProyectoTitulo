@@ -153,7 +153,7 @@ def objective(trial):
     return np.mean(rmses)
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=1)
+study.optimize(objective, n_trials=100)
 
 # ==========================================
 # 🚀 ENTRENAMIENTO FINAL

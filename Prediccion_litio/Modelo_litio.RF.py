@@ -273,7 +273,7 @@ def objective(trial):
 
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=1)
+study.optimize(objective, n_trials=100)
 
 best_params = study.best_params
 print("\n🎯 Mejores parámetros (RF):", best_params)
