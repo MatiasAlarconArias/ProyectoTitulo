@@ -273,7 +273,7 @@ def objective(trial):
 
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=100)
+study.optimize(objective, n_trials=1)
 
 best_params = study.best_params
 print("\n🎯 Mejores parámetros (RF):", best_params)
@@ -317,7 +317,7 @@ plt.xlabel("Li Real (Test)")
 plt.ylabel("Li Predicho (Test)")
 plt.title("Evaluación Final - Random Forest")
 plt.grid(alpha=0.3)
-plt.savefig("graficos/real vs predicho_RF.png", dpi=300, bbox_inches="tight")
+plt.savefig("Prediccion_litio/graficos/real vs predicho_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
@@ -332,7 +332,7 @@ plt.figure(figsize=(14,8))
 importances = pd.Series(model.feature_importances_, index=X_train.columns)
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
 plt.title("Importancia de Variables - Random Forest Final")
-plt.savefig("graficos/importancia_variables_RF.png", dpi=300, bbox_inches="tight")
+plt.savefig("Prediccion_litio/graficos/importancia_variables_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
@@ -352,7 +352,7 @@ plt.ylabel("Latitude (Y)")
 plt.title("Distribución espacial - Train vs Test (Random Forest)")
 plt.legend()
 plt.grid(True)
-plt.savefig("graficos/distribucion_espacial_RF.png", dpi=300, bbox_inches="tight")
+plt.savefig("Prediccion_litio/graficos/distribucion_espacial_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
@@ -371,7 +371,7 @@ plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
 plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
 plt.title("Matriz de Correlación - Features (RF)", pad=20)
 plt.tight_layout()
-plt.savefig("graficos/correlacion_matrix_RF.png", dpi=300, bbox_inches="tight")
+plt.savefig("Prediccion_litio/graficos/correlacion_matrix_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 

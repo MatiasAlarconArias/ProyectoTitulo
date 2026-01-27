@@ -40,54 +40,35 @@ df = df.applymap(clean_detection_limits)
 # 🎯 VARIABLE OBJETIVO
 # ==========================================
 target = "sum_ree"
-
-# Transformación logarítmica (sum_ree es log-normal)
 df = df[df[target].notnull()]
 df[target] = np.log10(df[target] + 1e-6)
 
-
 # ==========================================
-# 📐 DEFINICIÓN DE FEATURES (SIN LEAKAGE)
+# 📐 FEATURES NUMÉRICOS (QUÍMICA + ESPACIO)
 # ==========================================
-
-# Óxidos mayores + coordenadas
-base_numeric_features = [
+numeric_features = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
     "MgO","CaO","Na2O","K2O","P2O5",
-    "Longitude (X)", "Latitude (Y)"
+    "Longitude (X)","Latitude (Y)"
 ]
 
-# Edad (solo si no está muy incompleta)
+# Edad numérica (opcional)
 age_col = "Age  (Ma)"
-use_age = False
-if age_col in df.columns:
-    if df[age_col].isna().mean() < 0.5:
-        df[age_col] = df[age_col].fillna(df[age_col].median())
-        use_age = True
-
-features_base = base_numeric_features.copy()
-if use_age:
-    features_base.append(age_col)
-
-# Variables categóricas de contexto geológico
-categorical_cols = [
-    "Geologycal_age",
-    "Sample_type",
-    "Rock_type",
-    "Arc",
-    "Domain"
-]
+if age_col in df.columns and df[age_col].isna().mean() < 0.5:
+    df[age_col] = df[age_col].fillna(df[age_col].median())
+    numeric_features.append(age_col)
 
 # ==========================================
-# 🧼 NORMALIZACIÓN DE CATEGÓRICAS
+# 🧱 CATEGÓRICAS MÍNIMAS
 # ==========================================
+categorical_cols = ["Geologycal_age", "Domain"]
+
+# Normalización
 for col in categorical_cols:
     df[col] = df[col].astype(str).str.strip().str.lower()
     df[col] = df[col].fillna("unknown")
 
-# ==========================================
-# 🗂 AGRUPACIONES GEO-LÓGICAS
-# ==========================================
+# Agrupación de edades geológicas
 age_map = {
     "devonian":"paleozoic","carboniferous":"paleozoic","permian":"paleozoic",
     "jurassic":"mesozoic","cretaceous":"mesozoic",
@@ -98,24 +79,9 @@ df["Geologycal_age"] = df["Geologycal_age"].apply(
     lambda x: age_map.get(x, "unknown")
 )
 
-def map_rock(rt):
-    if any(w in rt for w in ["basalt","andesite","dacite","rhyolite"]):
-        return "volcanic"
-    if any(w in rt for w in ["granite","granodiorite","diorite","gabbro"]):
-        return "plutonic"
-    if any(w in rt for w in ["gneiss","amphibolite","granulite"]):
-        return "metamorphic"
-    if "sediment" in rt:
-        return "sedimentary"
-    return "other"
-
-df["Rock_type"] = df["Rock_type"].apply(map_rock)
-
 # ==========================================
-# ✂️ FILTROS DE CALIDAD GEOQUÍMICA
+# 🧪 CONTROL DE CALIDAD GEOQUÍMICA
 # ==========================================
-
-# Balance de óxidos
 if "SUM (no water)" in df.columns:
     df = df[
         (df["SUM (no water)"] >= 94) &
@@ -125,17 +91,17 @@ if "SUM (no water)" in df.columns:
 # ==========================================
 # 🟧 TRAIN / TEST
 # ==========================================
-X = df[features_base + categorical_cols].copy()
+X = df[numeric_features + categorical_cols].copy()
 y = df[target].copy()
 
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=50, random_state=42
 )
 
-print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}\n")
+print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
 
 # ==========================================
-# 🔤 ONE-HOT ENCODING
+# 🔤 ONE-HOT ENCODING (SOLO 2 VARIABLES)
 # ==========================================
 preprocessor = ColumnTransformer(
     transformers=[
@@ -150,6 +116,7 @@ X_test_enc  = preprocessor.transform(X_test)
 
 ohe_features = preprocessor.named_transformers_["cat"] \
     .get_feature_names_out(categorical_cols)
+
 num_features = [c for c in X_train.columns if c not in categorical_cols]
 feature_names = list(ohe_features) + num_features
 
@@ -161,14 +128,14 @@ X_test  = pd.DataFrame(X_test_enc,  columns=feature_names)
 # ==========================================
 def objective(trial):
     params = {
-        "n_estimators": trial.suggest_int("n_estimators", 300, 1500),
-        "max_depth": trial.suggest_int("max_depth", 4, 20),
-        "min_samples_split": trial.suggest_int("min_samples_split", 2, 20),
-        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 10),
+        "n_estimators": trial.suggest_int("n_estimators", 300, 1200),
+        "max_depth": trial.suggest_int("max_depth", 4, 18),
+        "min_samples_split": trial.suggest_int("min_samples_split", 2, 15),
+        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 8),
         "max_features": trial.suggest_categorical(
             "max_features", ["sqrt","log2",None]
         ),
-        "bootstrap": trial.suggest_categorical("bootstrap",[True,False]),
+        "bootstrap": trial.suggest_categorical("bootstrap", [True, False]),
         "random_state": 42,
         "n_jobs": -1
     }
@@ -185,7 +152,7 @@ def objective(trial):
     return np.mean(rmses)
 
 study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=15)
+study.optimize(objective, n_trials=1)
 
 # ==========================================
 # 🚀 ENTRENAMIENTO FINAL
@@ -198,5 +165,81 @@ model.fit(X_train, y_train)
 # ==========================================
 y_pred = model.predict(X_test)
 
-print(f"R² Test: {r2_score(y_test, y_pred):.3f}")
-print(f"RMSE Test: {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
+print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
+print(f"📉 RMSE Test (log sum_ree): {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
+
+# ==========================================
+# 📊 GRÁFICOS DE VISUALIZACIÓN
+# ==========================================
+if not os.path.exists("graficos"):
+    os.makedirs("graficos")
+
+# Gráfico Real vs Predicho
+plt.figure(figsize=(8,8))
+plt.scatter(y_test, y_pred, alpha=0.7, edgecolor='k')
+mn = min(y_test.min(), y_pred.min())
+mx = max(y_test.max(), y_pred.max())
+plt.plot([mn, mx], [mn, mx], 'r--')
+plt.xlabel("Li Real (Test)")
+plt.ylabel("Li Predicho (Test)")
+plt.title("Evaluación Final - Random Forest")
+plt.grid(alpha=0.3)
+plt.savefig("Tierras_raras/graficos/real vs predicho_RF (sin 0).png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+
+print("\n✅ Gráfico 'Real vs Predicho' guardado")
+
+# ==========================================
+# 📊 IMPORTANCIA DE VARIABLES
+# ==========================================
+
+plt.figure(figsize=(14,8))
+importances = pd.Series(model.feature_importances_, index=X_train.columns)
+importances.sort_values(ascending=False).head(25).plot(kind="bar")
+plt.title("Importancia de Variables - Random Forest Final")
+plt.savefig("Tierras_raras/graficos/importancia_variables_RF (sin 0).png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+
+print("✅ Gráfico 'Importancia de Variables' guardado")
+
+# ==========================================
+# 🌍 MAPA ESPACIAL – RANDOM FOREST
+# ==========================================
+plt.figure(figsize=(8,6))
+plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
+            c="blue", label="Training", alpha=0.6)
+plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
+            c="red", label="Testing", alpha=0.8)
+plt.xlabel("Longitude (X)")
+plt.ylabel("Latitude (Y)")
+plt.title("Distribución espacial - Train vs Test (Random Forest)")
+plt.legend()
+plt.grid(True)
+plt.savefig("Tierras_raras/graficos/distribucion_espacial_RF (sin 0).png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+
+print("✅ Gráfico 'Distribución Espacial' guardado")
+
+# 4. Matriz de Correlación
+# Filtramos columnas numéricas para que el gráfico sea legible (opcional, pero recomendado)
+# En este caso usaremos todas las de X_train, pero aumentando el tamaño de la figura si son muchas
+plt.figure(figsize=(12, 10))
+corr = X_train.corr()
+cax = plt.matshow(corr, fignum=1, cmap='coolwarm')
+plt.colorbar(cax)
+plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
+plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
+plt.title("Matriz de Correlación - Features (RF)", pad=20)
+plt.tight_layout()
+plt.savefig("Tierras_raras/graficos/correlacion_matrix_RF (sin 0).png", dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("✅ Gráfico 'Matriz de Correlación' guardado")
+
