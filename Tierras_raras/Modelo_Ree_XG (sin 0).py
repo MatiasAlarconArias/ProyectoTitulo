@@ -191,7 +191,7 @@ plt.title("Evaluación Final – XGBoost")
 plt.grid(alpha=0.3)
 
 plt.savefig(
-    f"{output_dir}/real_vs_predicho_XGB (con 0).png",
+    f"{output_dir}/real_vs_predicho_XGB (sin 0).png",
     dpi=300, bbox_inches="tight"
 )
 plt.show()
@@ -216,7 +216,7 @@ plt.ylabel("Importancia (gain normalizado)")
 plt.tight_layout()
 
 plt.savefig(
-    f"{output_dir}/importancia_variables_XGB (con 0).png",
+    f"{output_dir}/importancia_variables_XGB (sin 0).png",
     dpi=300, bbox_inches="tight"
 )
 plt.show()
@@ -245,7 +245,7 @@ plt.legend()
 plt.grid(True)
 
 plt.savefig(
-    f"{output_dir}/distribucion_espacial_XGB (con 0).png",
+    f"{output_dir}/distribucion_espacial_XGB (sin 0).png",
     dpi=300, bbox_inches="tight"
 )
 plt.show()
@@ -275,7 +275,7 @@ plt.title("Matriz de Correlación – Features (XGBoost)", pad=20)
 plt.tight_layout()
 
 plt.savefig(
-    f"{output_dir}/correlacion_matrix_XGB (con 0).png",
+    f"{output_dir}/correlacion_matrix_XGB (sin 0).png",
     dpi=300, bbox_inches="tight"
 )
 plt.show()
