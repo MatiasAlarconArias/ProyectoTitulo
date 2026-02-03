@@ -2,15 +2,19 @@ import os
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+
 from sklearn.model_selection import RepeatedKFold, train_test_split
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.svm import SVR
+from sklearn.inspection import permutation_importance
+from sklearn.impute import SimpleImputer
+
 import optuna
 import warnings
 warnings.filterwarnings("ignore")
-
-from xgboost import XGBRegressor
 
 # ==========================================
 # 🧩 CARGA DE DATOS
@@ -18,7 +22,7 @@ from xgboost import XGBRegressor
 df = pd.read_excel("base-de-datos.xlsx")
 
 # ------------------------------------------
-# Limpieza de límites de detección (<, >)
+# Limpieza de límites de detección
 # ------------------------------------------
 def clean_detection_limits(val):
     if isinstance(val, str):
@@ -42,10 +46,11 @@ df = df.applymap(clean_detection_limits)
 # ==========================================
 target = "sum_ree"
 df = df[df[target].notnull()]
+df = df[df[target] > 0]
 df[target] = np.log10(df[target] + 1e-6)
 
 # ==========================================
-# 📐 VARIABLES NUMÉRICAS
+# 📐 FEATURES NUMÉRICOS
 # ==========================================
 numeric_features = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
@@ -53,14 +58,12 @@ numeric_features = [
     "Longitude (X)","Latitude (Y)"
 ]
 
-# Edad numérica opcional
 age_col = "Age  (Ma)"
 if age_col in df.columns and df[age_col].isna().mean() < 0.5:
-    df[age_col] = df[age_col].fillna(df[age_col].median())
     numeric_features.append(age_col)
 
 # ==========================================
-# 🧱 VARIABLES CATEGÓRICAS
+# 🧱 CATEGÓRICAS
 # ==========================================
 categorical_cols = ["Geologycal_age", "Domain"]
 
@@ -79,16 +82,19 @@ df["Geologycal_age"] = df["Geologycal_age"].apply(
 )
 
 # ==========================================
-# 🧪 CONTROL DE CALIDAD
+# 🧪 CONTROL DE CALIDAD GEOQUÍMICA
 # ==========================================
 if "SUM (no water)" in df.columns:
-    df = df[(df["SUM (no water)"] >= 94) & (df["SUM (no water)"] <= 102)]
+    df = df[
+        (df["SUM (no water)"] >= 94) &
+        (df["SUM (no water)"] <= 102)
+    ]
 
 # ==========================================
 # 🟧 TRAIN / TEST
 # ==========================================
-X = df[numeric_features + categorical_cols].copy()
-y = df[target].copy()
+X = df[numeric_features + categorical_cols]
+y = df[target]
 
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=50, random_state=42
@@ -97,56 +103,55 @@ X_train, X_test, y_train, y_test = train_test_split(
 print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
 
 # ==========================================
-# 🔤 ONE-HOT ENCODING
+# 🔧 PREPROCESSING
 # ==========================================
+numeric_transformer = Pipeline(steps=[
+    ("imputer", SimpleImputer(strategy="median")),
+    ("scaler", StandardScaler())
+])
+
+categorical_transformer = Pipeline(steps=[
+    ("imputer", SimpleImputer(strategy="constant", fill_value="unknown")),
+    ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False))
+])
+
 preprocessor = ColumnTransformer(
     transformers=[
-        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
-         categorical_cols)
-    ],
-    remainder="passthrough"
+        ("num", numeric_transformer, numeric_features),
+        ("cat", categorical_transformer, categorical_cols)
+    ]
 )
 
-X_train_enc = preprocessor.fit_transform(X_train)
-X_test_enc  = preprocessor.transform(X_test)
-
-ohe_features = preprocessor.named_transformers_["cat"] \
-    .get_feature_names_out(categorical_cols)
-
-num_features = [c for c in X_train.columns if c not in categorical_cols]
-feature_names = list(ohe_features) + num_features
-
-X_train = pd.DataFrame(X_train_enc, columns=feature_names)
-X_test  = pd.DataFrame(X_test_enc,  columns=feature_names)
-
 # ==========================================
-# 🧠 OPTUNA — XGBOOST
+# 🧠 OPTUNA — SVR
 # ==========================================
 def objective(trial):
 
     params = {
-        "n_estimators": trial.suggest_int("n_estimators", 300, 1200),
-        "max_depth": trial.suggest_int("max_depth", 3, 10),
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.15, log=True),
-        "subsample": trial.suggest_float("subsample", 0.6, 1.0),
-        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
-        "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
-        "reg_alpha": trial.suggest_float("reg_alpha", 0.0, 1.0),
-        "reg_lambda": trial.suggest_float("reg_lambda", 0.5, 2.0),
-        "objective": "reg:squarederror",
-        "tree_method": "hist",
-        "random_state": 42,
-        "n_jobs": -1
+        "C": trial.suggest_float("C", 1, 100, log=True),
+        "epsilon": trial.suggest_float("epsilon", 0.01, 0.5),
+        "gamma": trial.suggest_float("gamma", 0.001, 0.5, log=True),
+        "kernel": "rbf"
     }
 
-    model = XGBRegressor(**params)
-    rkf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
+    model = Pipeline([
+        ("prep", preprocessor),
+        ("svr", SVR(**params))
+    ])
+
+    rkf = RepeatedKFold(
+        n_splits=5,
+        n_repeats=3,
+        random_state=42
+    )
 
     rmses = []
     for tr, vl in rkf.split(X_train):
         model.fit(X_train.iloc[tr], y_train.iloc[tr])
         pred = model.predict(X_train.iloc[vl])
-        rmses.append(np.sqrt(mean_squared_error(y_train.iloc[vl], pred)))
+        rmses.append(
+            np.sqrt(mean_squared_error(y_train.iloc[vl], pred))
+        )
 
     return np.mean(rmses)
 
@@ -156,7 +161,11 @@ study.optimize(objective, n_trials=100)
 # ==========================================
 # 🚀 ENTRENAMIENTO FINAL
 # ==========================================
-model = XGBRegressor(**study.best_params)
+model = Pipeline([
+    ("prep", preprocessor),
+    ("svr", SVR(**study.best_params))
+])
+
 model.fit(X_train, y_train)
 
 # ==========================================
@@ -168,116 +177,78 @@ print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
 print(f"📉 RMSE Test (log sum_ree): {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
 
 # ==========================================
-# 📊 GRÁFICOS DE VISUALIZACIÓN — XGBOOST
+# 📊 GRÁFICOS
 # ==========================================
-import os
+os.makedirs("Tierras_raras/graficos", exist_ok=True)
 
-output_dir = "Tierras_raras/graficos"
-os.makedirs(output_dir, exist_ok=True)
-
-# ==========================================
+# ------------------------------------------
 # 1️⃣ Real vs Predicho
-# ==========================================
+# ------------------------------------------
 plt.figure(figsize=(8,8))
 plt.scatter(y_test, y_pred, alpha=0.7, edgecolor="k")
 mn = min(y_test.min(), y_pred.min())
 mx = max(y_test.max(), y_pred.max())
 plt.plot([mn, mx], [mn, mx], "r--")
-
-plt.xlabel("log10(sum_ree) Observado (Test)")
-plt.ylabel("log10(sum_ree) Predicho (Test)")
-plt.title("Evaluación Final – XGBoost")
+plt.xlabel("sum_ree Real (Test)")
+plt.ylabel("sum_ree Predicho (Test)")
+plt.title("Evaluación Final - SVM")
 plt.grid(alpha=0.3)
-
 plt.savefig(
-    f"{output_dir}/real_vs_predicho_XGB (con 0).png",
+    "Tierras_raras/graficos/real_vs_predicho_SVM.png",
     dpi=300, bbox_inches="tight"
 )
 plt.show()
 plt.close()
 
-print("✅ Gráfico 'Real vs Predicho' (XGBoost) guardado")
-
-# ==========================================
-# 2️⃣ Importancia de Variables
-# ==========================================
-plt.figure(figsize=(14,8))
+# ------------------------------------------
+# 2️⃣ Importancia de variables (Permutation)
+# ------------------------------------------
+r = permutation_importance(
+    model,
+    X_test,
+    y_test,
+    n_repeats=20,
+    random_state=42,
+    n_jobs=1   # ← evita bug joblib en Windows
+)
 
 importances = pd.Series(
-    model.feature_importances_,
-    index=X_train.columns
-).sort_values(ascending=False)
+    r.importances_mean,
+    index=X_test.columns
+)
 
-importances.head(25).plot(kind="bar")
-
-plt.title("Importancia de Variables – XGBoost")
-plt.ylabel("Importancia (gain normalizado)")
+plt.figure(figsize=(14,8))
+importances.sort_values(ascending=False).plot(kind="bar")
+plt.ylabel("Decrease in R²")
+plt.title("Importancia de Variables - SVM (Permutation)")
 plt.tight_layout()
-
 plt.savefig(
-    f"{output_dir}/importancia_variables_XGB (con 0).png",
-    dpi=300, bbox_inches="tight"
+    "Tierras_raras/graficos/importancia_variables_SVM.png",
+    dpi=300
 )
 plt.show()
 plt.close()
 
-print("✅ Gráfico 'Importancia de Variables' (XGBoost) guardado")
-
-# ==========================================
-# 3️⃣ Distribución Espacial Train / Test
-# ==========================================
+# ------------------------------------------
+# 3️⃣ Distribución espacial
+# ------------------------------------------
 plt.figure(figsize=(8,6))
-
 plt.scatter(
     X_train["Longitude (X)"], X_train["Latitude (Y)"],
-    c="blue", label="Training", alpha=0.6
+    c="blue", alpha=0.6, label="Training"
 )
 plt.scatter(
     X_test["Longitude (X)"], X_test["Latitude (Y)"],
-    c="red", label="Testing", alpha=0.8
+    c="red", alpha=0.8, label="Testing"
 )
-
 plt.xlabel("Longitude (X)")
 plt.ylabel("Latitude (Y)")
-plt.title("Distribución Espacial – Train vs Test (XGBoost)")
+plt.title("Distribución espacial - Train vs Test (SVM)")
 plt.legend()
 plt.grid(True)
-
 plt.savefig(
-    f"{output_dir}/distribucion_espacial_XGB (con 0).png",
+    "Tierras_raras/graficos/distribucion_espacial_SVM.png",
     dpi=300, bbox_inches="tight"
 )
 plt.show()
 plt.close()
-
-print("✅ Gráfico 'Distribución Espacial' (XGBoost) guardado")
-
-# ==========================================
-# 4️⃣ Matriz de Correlación (Features)
-# ==========================================
-plt.figure(figsize=(12,10))
-
-corr = X_train.corr()
-cax = plt.matshow(corr, fignum=1, cmap="coolwarm")
-plt.colorbar(cax)
-
-plt.xticks(
-    range(len(corr.columns)),
-    corr.columns, rotation=90, fontsize=8
-)
-plt.yticks(
-    range(len(corr.columns)),
-    corr.columns, fontsize=8
-)
-
-plt.title("Matriz de Correlación – Features (XGBoost)", pad=20)
-plt.tight_layout()
-
-plt.savefig(
-    f"{output_dir}/correlacion_matrix_XGB (con 0).png",
-    dpi=300, bbox_inches="tight"
-)
-plt.show()
-plt.close()
-
-print("✅ Gráfico 'Matriz de Correlación' (XGBoost) guardado")
