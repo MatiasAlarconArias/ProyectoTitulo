@@ -101,6 +101,7 @@ X_train, X_test, y_train, y_test = train_test_split(
 )
 
 print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
+print(f"🔧 Muestras para test: {len(X_test)}\n")
 
 # ==========================================
 # 🔧 PREPROCESSING
