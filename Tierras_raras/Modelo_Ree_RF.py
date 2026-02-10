@@ -1,10 +1,16 @@
+# ==========================================
+# 📘 PROYECTO DE TÍTULO – RANDOM FOREST (REE)
+# ==========================================
+
 import os
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+
 from sklearn.model_selection import RepeatedKFold, train_test_split
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.ensemble import RandomForestRegressor
+
 import optuna
 import warnings
 warnings.filterwarnings("ignore")
@@ -15,7 +21,7 @@ warnings.filterwarnings("ignore")
 df = pd.read_excel("base-de-datos.xlsx")
 
 # ------------------------------------------
-# Limpieza de límites de detección (<10)
+# Limpieza de límites de detección (<, >)
 # ------------------------------------------
 def clean_detection_limits(val):
     if isinstance(val, str):
@@ -35,15 +41,17 @@ def clean_detection_limits(val):
 df = df.applymap(clean_detection_limits)
 
 # ==========================================
-# 🎯 VARIABLE OBJETIVO
+# 🎯 VARIABLE OBJETIVO – sum_ree
 # ==========================================
 target = "sum_ree"
+
 df = df[df[target].notnull()]
 df = df[df[target] > 0]
+
 df[target] = np.log10(df[target] + 1e-6)
 
 # ==========================================
-# 📐 FEATURES NUMÉRICOS (QUÍMICA + ESPACIO)
+# 📐 FEATURES BASE (ÓXIDOS + GEO)
 # ==========================================
 numeric_features = [
     "SiO2","TiO2","Al2O3","Fe2O3","MnO",
@@ -51,22 +59,42 @@ numeric_features = [
     "Longitude (X)","Latitude (Y)"
 ]
 
-# Edad numérica (opcional)
+# Edad (opcional)
 age_col = "Age  (Ma)"
 if age_col in df.columns and df[age_col].isna().mean() < 0.5:
     df[age_col] = df[age_col].fillna(df[age_col].median())
     numeric_features.append(age_col)
 
+# ==========================================
+# ⚙️ FEATURE ENGINEERING (GEOQUÍMICO)
+# ==========================================
+df["Alkali_Sum"]   = df["Na2O"] + df["K2O"]
+df["Fe_Mg_Ratio"]  = df["Fe2O3"] / (df["MgO"] + 1e-6)
+df["Ca_Al_Ratio"]  = df["CaO"] / (df["Al2O3"] + 1e-6)
+df["Silica_Index"] = df["SiO2"] / (df["Al2O3"] + df["CaO"] + 1e-6)
+
+numeric_features.extend([
+    "Alkali_Sum",
+    "Fe_Mg_Ratio",
+    "Ca_Al_Ratio",
+    "Silica_Index"
+])
 
 # ==========================================
-# ⚙️ FEATURE ENGINEERING
+# 🧪 TRAZAS NO-REE (PREDICTORES)
 # ==========================================
+trace_features = [
+    "Zr_icpms","Hf_icpms","Th_icpms","U_icpms",
+    "Nb_icpms","Ta_icpms","Rb_icpms","Cs_icpms",
+    "Sr_icpms",
+    "Co_icpms","Ni_icpms","Cu_icpms"
+]
 
-
-
+trace_features = [c for c in trace_features if c in df.columns]
+numeric_features.extend(trace_features)
 
 # ==========================================
-# 🧪 CONTROL DE CALIDAD GEOQUÍMICA
+# 🧪 CONTROL DE CALIDAD
 # ==========================================
 if "SUM (no water)" in df.columns:
     df = df[
@@ -84,30 +112,29 @@ X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=250, random_state=42
 )
 
-print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
-print(f"🔧 Muestras para test: {len(X_test)}\n")
+print(f"\n🔧 Entrenamiento: {len(X_train)} muestras")
+print(f"🔧 Test: {len(X_test)} muestras")
 
 # ==========================================
-# 🧠 OPTUNA — RANDOM FOREST
+# 🧠 OPTUNA – RANDOM FOREST
 # ==========================================
 def objective(trial):
+
     params = {
         "n_estimators": trial.suggest_int("n_estimators", 300, 1200),
-        "max_depth": trial.suggest_int("max_depth", 4, 18),
-        "min_samples_split": trial.suggest_int("min_samples_split", 2, 15),
-        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 8),
-        "max_features": trial.suggest_categorical(
-            "max_features", ["sqrt","log2",None]
-        ),
-        "bootstrap": trial.suggest_categorical("bootstrap", [True, False]),
+        "max_depth": trial.suggest_int("max_depth", 5, 40),
+        "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
+        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 10),
+        "max_features": trial.suggest_float("max_features", 0.4, 1.0),
         "random_state": 42,
         "n_jobs": -1
     }
 
     model = RandomForestRegressor(**params)
-    rkf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
 
+    rkf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
     rmses = []
+
     for tr, vl in rkf.split(X_train):
         model.fit(X_train.iloc[tr], y_train.iloc[tr])
         pred = model.predict(X_train.iloc[vl])
@@ -118,10 +145,18 @@ def objective(trial):
 study = optuna.create_study(direction="minimize")
 study.optimize(objective, n_trials=100)
 
+print("\n🎯 Mejores parámetros Random Forest:")
+print(study.best_params)
+
 # ==========================================
 # 🚀 ENTRENAMIENTO FINAL
 # ==========================================
-model = RandomForestRegressor(**study.best_params)
+model = RandomForestRegressor(
+    **study.best_params,
+    random_state=42,
+    n_jobs=-1
+)
+
 model.fit(X_train, y_train)
 
 # ==========================================
@@ -129,6 +164,7 @@ model.fit(X_train, y_train)
 # ==========================================
 y_pred = model.predict(X_test)
 
+print("\n🧪 RESULTADOS FINALES – REE (RF)")
 print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
 print(f"📉 RMSE Test (log sum_ree): {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
 
