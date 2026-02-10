@@ -170,7 +170,8 @@ X_train, X_test, y_train, y_test = train_test_split(
     X_full, y_full, test_size=50, random_state=42
 )
 
-print(f"🔧 Muestras para entrenamiento: {len(X_train)}")
+print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
+print(f"🔧 Muestras para test: {len(X_test)}\n")
 
 # ==========================================
 # 🔤 ONE-HOT ENCODING
@@ -207,23 +208,42 @@ def add_interactions(df_temp):
     safe_cols = set(df_temp.columns)
 
     # 1. Índice de Alcalinidad (Na2O + K2O)
-    # Importante para distinguir series magmáticas
+    # -------------------------------------------------------------------------
+    # QUÍMICA: Es la base del diagrama TAS (Total Alkali vs Silica).
+    # - Distingue entre series alcalinas y sub-alcalinas.
+    # - Magmas más evolucionados (donde se concentra el Li) tienden a tener
+    #   mayor suma de álcalis. En pegmatitas, el K y Na son fundamentales
+    #   para la formación de minerales portadores de Li (ej. espodumena, lepidolita).
     if {"Na2O", "K2O"}.issubset(safe_cols):
         df_temp["Alkali_Sum"] = df_temp["Na2O"] + df_temp["K2O"]
 
     # 2. Número de Magnesio (Mg#) - Proxy usando % peso oxidos
-    # Indica grado de fraccionamiento (mayor Mg# = más primitivo)
-    # Mg# = MgO / (MgO + Fe2O3_t)
+    # -------------------------------------------------------------------------
+    # QUÍMICA: Índice clásico de fraccionamiento cristalino.
+    # - Valores altos (>0.7) indican magmas primitivos (cercanos al manto).
+    # - Valores bajos (<0.3) indican magmas muy diferenciados (evolucionados).
+    # - El Litio es un elemento incompatible que se concentra en las fases finales,
+    #   por lo que esperamos correlación negativa: a menor Mg#, mayor probabilidad de Li.
     if {"MgO", "Fe2O3"}.issubset(safe_cols):
         df_temp["Mg_Number"] = df_temp["MgO"] / (df_temp["MgO"] + df_temp["Fe2O3"] + 1e-6)
 
     # 3. Índice de Saturación de Alúmina (A/CNK) - Proxy usando % peso
-    # A/CNK molar es mejor, pero usando pesos da una aprox útil para clasificación (peraluminoso vs metaluminoso)
-    # Al2O3 / (CaO + Na2O + K2O)
+    # -------------------------------------------------------------------------
+    # QUÍMICA: Determina si la roca es Metaluminosa, Peraluminosa o Percalina.
+    # - A/CNK > 1 (Peraluminoso): Exceso de Al sobre Ca+Na+K.
+    # - VITAL PARA LITIO: Las pegmatitas tipo LCT (Litio-Cesio-Tantalio) y
+    #   granitos tipo S (ricos en Li) son típicamente peraluminosos.
+    #   Es el indicador #1 de potencial de litio en granitos.
     if {"Al2O3", "CaO", "Na2O", "K2O"}.issubset(safe_cols):
         df_temp["A_CNK_proxy"] = df_temp["Al2O3"] / (df_temp["CaO"] + df_temp["Na2O"] + df_temp["K2O"] + 1e-6)
 
-    # 4. Índice de Diferenciación básico (SiO2 es el principal, pero K2O/MgO ayuda)
+    # 4. Índice de Diferenciación básico (K2O / MgO)
+    # -------------------------------------------------------------------------
+    # QUÍMICA: Ratio de Incompatible (K) vs Compatible (Mg).
+    # - Durante la cristalización, el Mg entra en los primeros cristales (olivino, piroxeno)
+    #   y se "gasta", mientras el K se queda en el líquido hasta el final.
+    # - Un ratio alto es un proxy excelente de cuán "evolucionado" está el fundido,
+    #   a menudo funcionando mejor que SiO2 solo para rastrear enriquecimiento de trazas como Li.
     if {"K2O", "MgO"}.issubset(safe_cols):
         df_temp["K_Mg_ratio"] = df_temp["K2O"] / (df_temp["MgO"] + 1e-6)
 

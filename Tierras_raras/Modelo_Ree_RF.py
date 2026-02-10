@@ -4,8 +4,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.model_selection import RepeatedKFold, train_test_split
 from sklearn.metrics import mean_squared_error, r2_score
-from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder
 from sklearn.ensemble import RandomForestRegressor
 import optuna
 import warnings
@@ -59,26 +57,13 @@ if age_col in df.columns and df[age_col].isna().mean() < 0.5:
     df[age_col] = df[age_col].fillna(df[age_col].median())
     numeric_features.append(age_col)
 
-# ==========================================
-# 🧱 CATEGÓRICAS MÍNIMAS
-# ==========================================
-categorical_cols = ["Geologycal_age", "Domain"]
 
-# Normalización
-for col in categorical_cols:
-    df[col] = df[col].astype(str).str.strip().str.lower()
-    df[col] = df[col].fillna("unknown")
+# ==========================================
+# ⚙️ FEATURE ENGINEERING
+# ==========================================
 
-# Agrupación de edades geológicas
-age_map = {
-    "devonian":"paleozoic","carboniferous":"paleozoic","permian":"paleozoic",
-    "jurassic":"mesozoic","cretaceous":"mesozoic",
-    "paleogene":"cenozoic","miocene":"cenozoic",
-    "pliocene":"cenozoic","quaternary":"cenozoic"
-}
-df["Geologycal_age"] = df["Geologycal_age"].apply(
-    lambda x: age_map.get(x, "unknown")
-)
+
+
 
 # ==========================================
 # 🧪 CONTROL DE CALIDAD GEOQUÍMICA
@@ -92,7 +77,7 @@ if "SUM (no water)" in df.columns:
 # ==========================================
 # 🟧 TRAIN / TEST
 # ==========================================
-X = df[numeric_features + categorical_cols].copy()
+X = df[numeric_features].copy()
 y = df[target].copy()
 
 X_train, X_test, y_train, y_test = train_test_split(
@@ -101,29 +86,6 @@ X_train, X_test, y_train, y_test = train_test_split(
 
 print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
 print(f"🔧 Muestras para test: {len(X_test)}\n")
-
-# ==========================================
-# 🔤 ONE-HOT ENCODING (SOLO 2 VARIABLES)
-# ==========================================
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
-         categorical_cols)
-    ],
-    remainder="passthrough"
-)
-
-X_train_enc = preprocessor.fit_transform(X_train)
-X_test_enc  = preprocessor.transform(X_test)
-
-ohe_features = preprocessor.named_transformers_["cat"] \
-    .get_feature_names_out(categorical_cols)
-
-num_features = [c for c in X_train.columns if c not in categorical_cols]
-feature_names = list(ohe_features) + num_features
-
-X_train = pd.DataFrame(X_train_enc, columns=feature_names)
-X_test  = pd.DataFrame(X_test_enc,  columns=feature_names)
 
 # ==========================================
 # 🧠 OPTUNA — RANDOM FOREST
@@ -182,8 +144,8 @@ plt.scatter(y_test, y_pred, alpha=0.7, edgecolor='k')
 mn = min(y_test.min(), y_pred.min())
 mx = max(y_test.max(), y_pred.max())
 plt.plot([mn, mx], [mn, mx], 'r--')
-plt.xlabel("Li Real (Test)")
-plt.ylabel("Li Predicho (Test)")
+plt.xlabel("Ree Real (Test)")
+plt.ylabel("Ree Predicho (Test)")
 plt.title("Evaluación Final - Random Forest")
 plt.grid(alpha=0.3)
 plt.savefig("Tierras_raras/graficos/real vs predicho_RF.png", dpi=300, bbox_inches="tight")
