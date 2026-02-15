@@ -126,19 +126,21 @@ print(f"🔧 Test: {len(X_test)} muestras")
 def objective(trial):
 
     params = {
-        "n_estimators": trial.suggest_int("n_estimators", 300, 1200),
-        "max_depth": trial.suggest_int("max_depth", 3, 10),
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.15),
-        "subsample": trial.suggest_float("subsample", 0.6, 1.0),
-        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
-        "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
-        "gamma": trial.suggest_float("gamma", 0, 5),
-        "reg_alpha": trial.suggest_float("reg_alpha", 0, 5),
-        "reg_lambda": trial.suggest_float("reg_lambda", 1, 10),
-        "objective": "reg:squarederror",
-        "random_state": 42,
-        "n_jobs": -1
-    }
+    "n_estimators": trial.suggest_int("n_estimators", 400, 1000),
+    "max_depth": trial.suggest_int("max_depth", 3, 8),
+    "learning_rate": trial.suggest_float("learning_rate", 0.03, 0.12),
+    "subsample": trial.suggest_float("subsample", 0.7, 1.0),
+
+    # Fijos
+    "colsample_bytree": 0.8,
+    "min_child_weight": 1,
+    "gamma": 0,
+    "reg_alpha": 0,
+    "reg_lambda": 1,
+    "objective": "reg:squarederror",
+    "random_state": 42,
+    "n_jobs": -1
+}
 
     model = xgb.XGBRegressor(**params)
 
@@ -178,6 +180,17 @@ y_pred = model.predict(X_test)
 print("\n🧪 RESULTADOS FINALES – REE")
 print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
 print(f"📉 RMSE Test (log sum_ree): {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
+
+y_test_real = 10**y_test
+y_pred_real = 10**y_pred
+
+df_compare_real = pd.DataFrame({
+    "sum_ree_real_ppm": y_test_real,
+    "sum_ree_pred_ppm": y_pred_real
+}).reset_index(drop=True)
+
+print(df_compare_real.head(20))
+
 
 # ==========================================
 # 📊 GRÁFICOS
