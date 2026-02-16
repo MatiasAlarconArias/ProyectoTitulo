@@ -190,7 +190,7 @@ plt.xlabel("sum_ree Real (log)")
 plt.ylabel("sum_ree Predicho (log)")
 plt.title("Evaluación Final - SVM (REE)")
 plt.grid(alpha=0.3)
-plt.savefig("Tierras_raras/graficos/real_vs_predicho_SVM.png", dpi=300, bbox_inches="tight")
+plt.savefig("Tierras_raras/graficos/REE_real_vs_predicho_SVM.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
@@ -205,7 +205,7 @@ plt.ylabel("Latitude (Y)")
 plt.title("Distribución espacial - Train vs Test (SVM)")
 plt.legend()
 plt.grid(True)
-plt.savefig("Tierras_raras/graficos/distribucion_espacial_SVM.png",
+plt.savefig("Tierras_raras/graficos/REE_distribucion_espacial_SVM.png",
             dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
@@ -221,7 +221,7 @@ plt.yticks(range(len(corr.columns)), corr.columns,
            fontsize=8)
 plt.title("Matriz de Correlación - Features (REE)", pad=20)
 plt.tight_layout()
-plt.savefig("Tierras_raras/graficos/correlacion_matrix_SVM.png",
+plt.savefig("Tierras_raras/graficos/REE_correlacion_matrix_SVM.png",
             dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
