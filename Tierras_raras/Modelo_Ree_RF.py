@@ -7,7 +7,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 
-from sklearn.model_selection import RepeatedKFold, train_test_split
+from sklearn.model_selection import KFold
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.ensemble import RandomForestRegressor
 
@@ -103,134 +103,145 @@ if "SUM (no water)" in df.columns:
     ]
 
 # ==========================================
-# 🟧 TRAIN / TEST
+# 🟧 DATASET COMPLETO (sin split)
 # ==========================================
 X = df[numeric_features].copy()
 y = df[target].copy()
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=250, random_state=42
-)
-
-print(f"\n🔧 Entrenamiento: {len(X_train)} muestras")
-print(f"🔧 Test: {len(X_test)} muestras")
+print(f"\n🔧 Total muestras: {len(X)}")
 
 # ==========================================
-# 🧠 OPTUNA – RANDOM FOREST
+# 🔄 NESTED CROSS-VALIDATION – RANDOM FOREST
 # ==========================================
-def objective(trial):
+outer_cv = KFold(n_splits=5, shuffle=True, random_state=42)
 
-    params = {
-        "n_estimators": trial.suggest_int("n_estimators", 300, 1200),
-        "max_depth": trial.suggest_int("max_depth", 5, 40),
-        "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
-        "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 10),
-        "max_features": trial.suggest_float("max_features", 0.4, 1.0),
-        "random_state": 42,
-        "n_jobs": -1
-    }
+outer_r2_scores   = []
+outer_rmse_scores = []
+oof_preds = np.full(len(y), np.nan)
+best_params_all = []
 
-    model = RandomForestRegressor(**params)
+optuna.logging.set_verbosity(optuna.logging.WARNING)
 
-    rkf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
-    rmses = []
+for fold_idx, (train_idx, val_idx) in enumerate(outer_cv.split(X)):
+    X_train_fold = X.iloc[train_idx]
+    y_train_fold = y.iloc[train_idx]
+    X_val_fold   = X.iloc[val_idx]
+    y_val_fold   = y.iloc[val_idx]
 
-    for tr, vl in rkf.split(X_train):
-        model.fit(X_train.iloc[tr], y_train.iloc[tr])
-        pred = model.predict(X_train.iloc[vl])
-        rmses.append(np.sqrt(mean_squared_error(y_train.iloc[vl], pred)))
+    print(f"\n{'='*55}")
+    print(f"  FOLD EXTERNO {fold_idx + 1}/5")
+    print(f"  Train: {len(X_train_fold)} muestras  |  Val: {len(X_val_fold)} muestras")
+    print(f"{'='*55}")
+    print(f"  Buscando hiperparámetros con Optuna (50 trials)...")
 
-    return np.mean(rmses)
+    inner_cv = KFold(n_splits=5, shuffle=True, random_state=42)
 
-study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=100)
+    def objective(trial):
+        params = {
+            "n_estimators":      trial.suggest_int("n_estimators", 300, 1200),
+            "max_depth":         trial.suggest_int("max_depth", 5, 40),
+            "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
+            "min_samples_leaf":  trial.suggest_int("min_samples_leaf", 1, 10),
+            "max_features":      trial.suggest_float("max_features", 0.4, 1.0),
+            "random_state": 42,
+            "n_jobs": -1
+        }
+        rmses = []
+        for tr, vl in inner_cv.split(X_train_fold):
+            m = RandomForestRegressor(**params)
+            m.fit(X_train_fold.iloc[tr], y_train_fold.iloc[tr])
+            pred = m.predict(X_train_fold.iloc[vl])
+            rmses.append(np.sqrt(mean_squared_error(y_train_fold.iloc[vl], pred)))
+        return np.mean(rmses)
 
-print("\n🎯 Mejores parámetros Random Forest:")
-print(study.best_params)
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=100)
+
+    best_params = study.best_params
+    best_params_all.append(best_params)
+
+    print(f"  Optuna listo. Mejor RMSE interno: {study.best_value:.4f}")
+    print(f"  Mejores params: {best_params}")
+    print(f"  Reentrenando en train_fold completo...")
+
+    final_model = RandomForestRegressor(**best_params, random_state=42, n_jobs=-1)
+    final_model.fit(X_train_fold, y_train_fold)
+
+    y_pred_val = final_model.predict(X_val_fold)
+    oof_preds[val_idx] = y_pred_val
+
+    r2   = r2_score(y_val_fold, y_pred_val)
+    rmse = np.sqrt(mean_squared_error(y_val_fold, y_pred_val))
+    outer_r2_scores.append(r2)
+    outer_rmse_scores.append(rmse)
+
+    print(f"  Resultado fold {fold_idx + 1}: R²={r2:.3f}  RMSE={rmse:.3f}")
+    if len(outer_r2_scores) > 1:
+        print(f"  Acumulado hasta ahora: R²={np.mean(outer_r2_scores):.3f} ± {np.std(outer_r2_scores):.3f}"
+              f"  |  RMSE={np.mean(outer_rmse_scores):.3f} ± {np.std(outer_rmse_scores):.3f}")
+
+print(f"\n{'='*55}")
+print(f"  NESTED CV – RESULTADOS FINALES – REE (RF)")
+print(f"{'='*55}")
+print(f"  R²   medio: {np.mean(outer_r2_scores):.3f} ± {np.std(outer_r2_scores):.3f}")
+print(f"  RMSE medio: {np.mean(outer_rmse_scores):.3f} ± {np.std(outer_rmse_scores):.3f}")
+print(f"  Folds individuales R²:   {[round(v,3) for v in outer_r2_scores]}")
+print(f"  Folds individuales RMSE: {[round(v,3) for v in outer_rmse_scores]}")
 
 # ==========================================
-# 🚀 ENTRENAMIENTO FINAL
+# 🚀 MODELO FINAL (todos los datos, para gráficos)
 # ==========================================
-model = RandomForestRegressor(
-    **study.best_params,
-    random_state=42,
-    n_jobs=-1
-)
-
-model.fit(X_train, y_train)
+model = RandomForestRegressor(**best_params_all[-1], random_state=42, n_jobs=-1)
+model.fit(X, y)
 
 # ==========================================
-# 📈 EVALUACIÓN
+# 📊 GRÁFICOS
 # ==========================================
-y_pred = model.predict(X_test)
+os.makedirs("Tierras_raras/graficos", exist_ok=True)
 
-print("\n🧪 RESULTADOS FINALES – REE (RF)")
-print(f"📘 R² Test: {r2_score(y_test, y_pred):.3f}")
-print(f"📉 RMSE Test (log sum_ree): {np.sqrt(mean_squared_error(y_test, y_pred)):.3f}")
-
-# ==========================================
-# 📊 GRÁFICOS DE VISUALIZACIÓN
-# ==========================================
-if not os.path.exists("graficos"):
-    os.makedirs("graficos")
-
-# Gráfico Real vs Predicho
-plt.figure(figsize=(8,8))
-plt.scatter(y_test, y_pred, alpha=0.7, edgecolor='k')
-mn = min(y_test.min(), y_pred.min())
-mx = max(y_test.max(), y_pred.max())
+# --- Real vs Predicho (OOF)
+plt.figure(figsize=(8, 8))
+plt.scatter(y, oof_preds, alpha=0.7, edgecolor='k')
+mn = min(y.min(), np.nanmin(oof_preds))
+mx = max(y.max(), np.nanmax(oof_preds))
 plt.plot([mn, mx], [mn, mx], 'r--')
-plt.xlabel("Ree Real (Test)")
-plt.ylabel("Ree Predicho (Test)")
-plt.title("Evaluación Final - Random Forest")
+plt.xlabel("Ree Real (log)")
+plt.ylabel("Ree Predicho (log)")
+plt.title("Nested CV – OOF Predicciones vs Real – Random Forest (REE)")
 plt.grid(alpha=0.3)
 plt.savefig("Tierras_raras/graficos/REE_real vs predicho_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
-
 print("\n✅ Gráfico 'Real vs Predicho' guardado")
 
-# ==========================================
-# 📊 IMPORTANCIA DE VARIABLES
-# ==========================================
-
-plt.figure(figsize=(14,8))
-importances = pd.Series(model.feature_importances_, index=X_train.columns)
+# --- Importancia de variables (modelo final)
+plt.figure(figsize=(14, 8))
+importances = pd.Series(model.feature_importances_, index=X.columns)
 importances.sort_values(ascending=False).head(25).plot(kind="bar")
-plt.title("Importancia de Variables - Random Forest Final")
+plt.title("Importancia de Variables - Random Forest Final (REE)")
 plt.savefig("Tierras_raras/graficos/REE_importancia_variables_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
-
 print("✅ Gráfico 'Importancia de Variables' guardado")
 
-# ==========================================
-# 🌍 MAPA ESPACIAL – RANDOM FOREST
-# ==========================================
-plt.figure(figsize=(8,6))
-plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
-            c="blue", label="Training", alpha=0.6)
-plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
-            c="red", label="Testing", alpha=0.8)
+# --- Distribución espacial (todos los datos)
+plt.figure(figsize=(8, 6))
+plt.scatter(X["Longitude (X)"], X["Latitude (Y)"], c="blue", alpha=0.6)
 plt.xlabel("Longitude (X)")
 plt.ylabel("Latitude (Y)")
-plt.title("Distribución espacial - Train vs Test (Random Forest)")
-plt.legend()
+plt.title("Distribución espacial – Dataset completo (Random Forest REE)")
 plt.grid(True)
 plt.savefig("Tierras_raras/graficos/REE_distribucion_espacial_RF.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
-
 print("✅ Gráfico 'Distribución Espacial' guardado")
 
-# 4. Matriz de Correlación
-# Filtramos columnas numéricas para que el gráfico sea legible (opcional, pero recomendado)
-# En este caso usaremos todas las de X_train, pero aumentando el tamaño de la figura si son muchas
+# --- Matriz de correlación
 plt.figure(figsize=(12, 10))
-corr = X_train.corr()
+corr = X.corr()
 cax = plt.matshow(corr, fignum=1, cmap='coolwarm')
 plt.colorbar(cax)
 plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
@@ -242,4 +253,5 @@ plt.show()
 plt.close()
 
 print("✅ Gráfico 'Matriz de Correlación' guardado")
+print("\n✅ Ejecución completa – Random Forest REE con Nested Cross-Validation")
 

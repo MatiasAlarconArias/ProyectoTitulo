@@ -4,7 +4,7 @@
 
 import pandas as pd
 import numpy as np
-from sklearn.model_selection import RepeatedKFold, train_test_split
+from sklearn.model_selection import KFold
 from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder
@@ -156,41 +156,7 @@ df_labeled = df_clean[df_clean[target].notnull()].reset_index(drop=True)
 X_full = df_labeled[features_base + categorical_cols].copy()
 y_full = df_labeled[target].copy()
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X_full, y_full, test_size=50, random_state=42
-)
-
-print(f"\n🔧 Muestras para entrenamiento: {len(X_train)}")
-print(f"🔧 Muestras para test: {len(X_test)}\n")
-
-# ==========================================
-# 🔤 ONE-HOT ENCODING
-# ==========================================
-preprocessor = ColumnTransformer(
-    transformers=[
-        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
-         categorical_cols)
-    ],
-    remainder="passthrough"
-)
-
-preprocessor.fit(X_train)
-
-X_train = pd.DataFrame(
-    preprocessor.transform(X_train),
-    columns=(
-        list(
-            preprocessor.named_transformers_["cat"]
-            .get_feature_names_out(categorical_cols)
-        ) +
-        [c for c in X_full.columns if c not in categorical_cols]
-    )
-)
-
-X_test = pd.DataFrame(
-    preprocessor.transform(X_test),
-    columns=X_train.columns
-)
+print(f"\n🔧 Total muestras: {len(X_full)}")
 
 # ==========================================
 # 🧪 FEATURE ENGINEERING QUÍMICO
@@ -218,98 +184,150 @@ def add_interactions(df_temp):
 
     return df_temp
 
-X_train = add_interactions(X_train)
-X_test  = add_interactions(X_test)
+# ==========================================
+# 🔤 HELPER: OHE + FEATURE ENG POR FOLD
+# ==========================================
+def encode_fold(X_raw_tr, X_raw_vl, cat_cols, all_cols):
+    prep = ColumnTransformer(
+        transformers=[("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_cols)],
+        remainder="passthrough"
+    )
+    prep.fit(X_raw_tr)
+    ohe_cols   = list(prep.named_transformers_["cat"].get_feature_names_out(cat_cols))
+    num_cols   = [c for c in all_cols if c not in cat_cols]
+    feat_names = ohe_cols + num_cols
+
+    X_tr = pd.DataFrame(prep.transform(X_raw_tr), columns=feat_names)
+    X_vl = pd.DataFrame(prep.transform(X_raw_vl), columns=feat_names)
+
+    X_tr = add_interactions(X_tr)
+    X_vl = add_interactions(X_vl)
+    X_vl = X_vl.reindex(columns=X_tr.columns, fill_value=0)
+    return X_tr, X_vl
 
 # ==========================================
-# 🧠 OPTUNA — XGBOOST
+# 🔄 NESTED CROSS-VALIDATION – XGBOOST
 # ==========================================
-print("\n🔧 OPTIMIZANDO MODELO (XGBoost)...")
+outer_cv = KFold(n_splits=5, shuffle=True, random_state=42)
 
-def objective(trial):
+outer_r2_scores   = []
+outer_rmse_scores = []
+y_arr    = y_full.reset_index(drop=True)
+X_full_r = X_full.reset_index(drop=True)
+oof_preds = np.full(len(y_arr), np.nan)
+best_params_all = []
 
-    params = {
-        "n_estimators": trial.suggest_int("n_estimators", 300, 1500),
-        "max_depth": trial.suggest_int("max_depth", 3, 10),
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
-        "subsample": trial.suggest_float("subsample", 0.6, 1.0),
-        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
-        "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
-        "gamma": trial.suggest_float("gamma", 0.0, 5.0),
-        "reg_alpha": trial.suggest_float("reg_alpha", 0.0, 5.0),
-        "reg_lambda": trial.suggest_float("reg_lambda", 0.0, 5.0),
-        "objective": "reg:squarederror",
-        "random_state": 42,
-        "n_jobs": -1,
-        "tree_method": "hist"
-    }
+optuna.logging.set_verbosity(optuna.logging.WARNING)
 
-    model = XGBRegressor(**params)
+for fold_idx, (train_idx, val_idx) in enumerate(outer_cv.split(X_full_r)):
+    X_raw_tr = X_full_r.iloc[train_idx].reset_index(drop=True)
+    y_tr     = y_arr.iloc[train_idx].reset_index(drop=True)
+    X_raw_vl = X_full_r.iloc[val_idx].reset_index(drop=True)
+    y_vl     = y_arr.iloc[val_idx].reset_index(drop=True)
 
-    kf = RepeatedKFold(n_splits=5, n_repeats=3, random_state=42)
-    rmses = []
+    print(f"\n{'='*55}")
+    print(f"  FOLD EXTERNO {fold_idx + 1}/5")
+    print(f"  Train: {len(X_raw_tr)} muestras  |  Val: {len(X_raw_vl)} muestras")
+    print(f"{'='*55}")
+    print(f"  Buscando hiperparámetros con Optuna (50 trials)...")
 
-    for tr, vl in kf.split(X_train):
-        model.fit(X_train.iloc[tr], y_train.iloc[tr], verbose=False)
-        pred = model.predict(X_train.iloc[vl])
-        rmses.append(
-            np.sqrt(mean_squared_error(y_train.iloc[vl], pred))
-        )
+    X_train_enc, X_val_enc = encode_fold(X_raw_tr, X_raw_vl, categorical_cols, X_full_r.columns.tolist())
 
-    return np.mean(rmses)
+    inner_cv = KFold(n_splits=5, shuffle=True, random_state=42)
 
-study = optuna.create_study(direction="minimize")
-study.optimize(objective, n_trials=100)
+    def objective(trial):
+        params = {
+            "n_estimators":     trial.suggest_int("n_estimators", 300, 1500),
+            "max_depth":        trial.suggest_int("max_depth", 3, 10),
+            "learning_rate":    trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+            "subsample":        trial.suggest_float("subsample", 0.6, 1.0),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+            "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
+            "gamma":            trial.suggest_float("gamma", 0.0, 5.0),
+            "reg_alpha":        trial.suggest_float("reg_alpha", 0.0, 5.0),
+            "reg_lambda":       trial.suggest_float("reg_lambda", 0.0, 5.0),
+            "objective": "reg:squarederror",
+            "random_state": 42,
+            "n_jobs": -1,
+            "tree_method": "hist"
+        }
+        rmses = []
+        for tr, vl in inner_cv.split(X_train_enc):
+            m = XGBRegressor(**params)
+            m.fit(X_train_enc.iloc[tr], y_tr.iloc[tr], verbose=False)
+            pred = m.predict(X_train_enc.iloc[vl])
+            rmses.append(np.sqrt(mean_squared_error(y_tr.iloc[vl], pred)))
+        return np.mean(rmses)
 
-best_params = study.best_params
-print("\n🎯 Mejores parámetros (XGBoost):", best_params)
+    study = optuna.create_study(direction="minimize")
+    study.optimize(objective, n_trials=100)
+
+    best_params = study.best_params
+    best_params_all.append(best_params)
+
+    print(f"  Optuna listo. Mejor RMSE interno: {study.best_value:.4f}")
+    print(f"  Mejores params: {best_params}")
+    print(f"  Reentrenando en train_fold completo...")
+
+    fold_model = XGBRegressor(
+        **best_params,
+        objective="reg:squarederror",
+        random_state=42,
+        n_jobs=-1,
+        tree_method="hist"
+    )
+    fold_model.fit(X_train_enc, y_tr)
+
+    y_pred_val = fold_model.predict(X_val_enc)
+    oof_preds[val_idx] = y_pred_val
+
+    r2   = r2_score(y_vl, y_pred_val)
+    rmse = np.sqrt(mean_squared_error(y_vl, y_pred_val))
+    outer_r2_scores.append(r2)
+    outer_rmse_scores.append(rmse)
+
+    print(f"  Resultado fold {fold_idx + 1}: R²={r2:.3f}  RMSE={rmse:.3f}")
+    if len(outer_r2_scores) > 1:
+        print(f"  Acumulado hasta ahora: R²={np.mean(outer_r2_scores):.3f} ± {np.std(outer_r2_scores):.3f}"
+              f"  |  RMSE={np.mean(outer_rmse_scores):.3f} ± {np.std(outer_rmse_scores):.3f}")
+
+print(f"\n{'='*55}")
+print(f"  NESTED CV – RESULTADOS FINALES – LITIO (XGBoost)")
+print(f"{'='*55}")
+print(f"  R²   medio: {np.mean(outer_r2_scores):.3f} ± {np.std(outer_r2_scores):.3f}")
+print(f"  RMSE medio: {np.mean(outer_rmse_scores):.3f} ± {np.std(outer_rmse_scores):.3f}")
+print(f"  Folds individuales R²:   {[round(v,3) for v in outer_r2_scores]}")
+print(f"  Folds individuales RMSE: {[round(v,3) for v in outer_rmse_scores]}")
 
 # ==========================================
-# 🚀 ENTRENAMIENTO FINAL
+# 🚀 MODELO FINAL (todos los datos, para gráficos)
 # ==========================================
+X_full_enc, _ = encode_fold(X_full_r, X_full_r.iloc[:1].reset_index(drop=True),
+                             categorical_cols, X_full_r.columns.tolist())
+
 model = XGBRegressor(
-    **best_params,
+    **best_params_all[-1],
     objective="reg:squarederror",
     random_state=42,
     n_jobs=-1,
     tree_method="hist"
 )
-
-model.fit(X_train, y_train)
-
-# ==========================================
-# 📈 EVALUACIÓN FINAL
-# ==========================================
-y_test_pred = model.predict(X_test)
-
-print("\n🧪 RESULTADOS SOBRE TEST EXTERNO (XGBoost)")
-print(f"📘 R² Test: {r2_score(y_test, y_test_pred):.3f}")
-print(f"📉 RMSE Test: {np.sqrt(mean_squared_error(y_test, y_test_pred)):.3f}")
-
-df_compare = pd.DataFrame({
-    "Li_real": y_test.values,
-    "Li_pred": y_test_pred
-})
-
-print("\n🔍 Primeras comparaciones real vs predicho:")
-print(df_compare.head(20))
-
+model.fit(X_full_enc, y_arr)
 
 # ============================================================
 # 📊 GRÁFICOS DE VISUALIZACIÓN
 # ============================================================
 import os
-if not os.path.exists("graficos"):
-    os.makedirs("graficos")
+os.makedirs("Prediccion_litio/graficos", exist_ok=True)
 
-# 1. Gráfico Real vs Predicho
-plt.figure(figsize=(8,8))
-plt.scatter(y_test, y_test_pred, alpha=0.7, edgecolor='k')
-mn, mx = min(y_test.min(), y_test_pred.min()), max(y_test.max(), y_test_pred.max())
+# 1. Real vs Predicho (OOF)
+plt.figure(figsize=(8, 8))
+plt.scatter(y_arr, oof_preds, alpha=0.7, edgecolor='k')
+mn, mx = min(y_arr.min(), np.nanmin(oof_preds)), max(y_arr.max(), np.nanmax(oof_preds))
 plt.plot([mn, mx], [mn, mx], "r--")
 plt.xlabel("Li real")
 plt.ylabel("Li predicho")
-plt.title("XGBoost – Real vs Predicho")
+plt.title("Nested CV – OOF Predicciones vs Real – XGBoost (Li)")
 plt.grid(alpha=0.3)
 plt.savefig("Prediccion_litio/graficos/Li_real_vs_predicho_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
@@ -317,12 +335,11 @@ plt.close()
 
 print("✅ Gráfico 'Real vs Predicho' guardado")
 
-
-# 2. Importancia de Variables
-plt.figure(figsize=(14,8))
-imp = pd.Series(model.feature_importances_, index=X_train.columns)
+# 2. Importancia de Variables (modelo final)
+plt.figure(figsize=(14, 8))
+imp = pd.Series(model.feature_importances_, index=X_full_enc.columns)
 imp.sort_values(ascending=False).head(25).plot(kind="bar")
-plt.title("Importancia de Variables – XGBoost")
+plt.title("Importancia de Variables – XGBoost (Li)")
 plt.grid(axis='y', alpha=0.3)
 plt.savefig("Prediccion_litio/graficos/Li_importancia_variables_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
@@ -330,16 +347,12 @@ plt.close()
 
 print("✅ Gráfico 'Importancia de Variables' guardado")
 
-# 3. Mapa Espacial
-plt.figure(figsize=(8,6))
-plt.scatter(X_train["Longitude (X)"], X_train["Latitude (Y)"],
-            c="blue", label="Training", alpha=0.6)
-plt.scatter(X_test["Longitude (X)"], X_test["Latitude (Y)"],
-            c="red", label="Testing", alpha=0.8)
+# 3. Mapa Espacial (coordenadas del dataset crudo)
+plt.figure(figsize=(8, 6))
+plt.scatter(X_full["Longitude (X)"], X_full["Latitude (Y)"], c="blue", alpha=0.6)
 plt.xlabel("Longitude (X)")
 plt.ylabel("Latitude (Y)")
-plt.title("Distribución espacial - Train vs Test (XGBoost)")
-plt.legend()
+plt.title("Distribución espacial – Dataset completo (XGBoost Li)")
 plt.grid(True)
 plt.savefig("Prediccion_litio/graficos/Li_distribucion_espacial_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
@@ -349,17 +362,17 @@ print("✅ Gráfico 'Distribución Espacial' guardado")
 
 # 4. Matriz de Correlación
 plt.figure(figsize=(12, 10))
-corr = X_train.corr()
+corr = X_full_enc.corr()
 cax = plt.matshow(corr, fignum=1, cmap='coolwarm')
 plt.colorbar(cax)
-# Rotamos etiquetas
 plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=8)
 plt.yticks(range(len(corr.columns)), corr.columns, fontsize=8)
-plt.title("Matriz de Correlación - Features (XGBoost)", pad=20)
+plt.title("Matriz de Correlación - Features (XGBoost Li)", pad=20)
 plt.tight_layout()
 plt.savefig("Prediccion_litio/graficos/Li_correlacion_matrix_XG.png", dpi=300, bbox_inches="tight")
 plt.show()
 plt.close()
 
 print("✅ Gráfico 'Matriz de Correlación' guardado")
+print("\n✅ Ejecución completa – XGBoost Litio con Nested Cross-Validation")
 
