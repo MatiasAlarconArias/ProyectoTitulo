@@ -1,6 +1,7 @@
 # Ignorar archivos Excel
 *.xlsx
 *.xls
+.env
 
 # Si quieres ignorar solo archivos específicos:
 base-de-datos.xlsx
