@@ -24,6 +24,9 @@ N_TEST_GPT = 50
 
 # Modelo GPT-5 para pruebas
 MODELO_GPT = "gpt-5"
+MAX_INTENTOS_GPT = 3
+MAX_OUTPUT_TOKENS_GPT = 2000
+REASONING_EFFORT_GPT = "low"
 
 # Carpetas de salida
 OUT_DIR = "Prediccion_litio"
@@ -236,24 +239,64 @@ Datos de la muestra:
 # ==========================================
 def predecir_li_gpt(row, model=MODELO_GPT):
     prompt = crear_prompt_muestra(row)
+    ultimo_error = None
 
-    try:
-        respuesta = client.responses.create(
-            model=model,
-            input=prompt,
-            reasoning={"effort": "high"},
-            max_output_tokens=1000
-        )
+    for intento in range(1, MAX_INTENTOS_GPT + 1):
+        try:
+            respuesta = client.responses.create(
+                model=model,
+                input=prompt,
+                reasoning={"effort": REASONING_EFFORT_GPT},
+                max_output_tokens=MAX_OUTPUT_TOKENS_GPT,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "prediccion_litio",
+                        "strict": True,
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "Li_icpms_predicho": {"type": "number"}
+                            },
+                            "required": ["Li_icpms_predicho"],
+                            "additionalProperties": False
+                        }
+                    }
+                }
+            )
 
-        texto = respuesta.output_text.strip()
+            texto = (respuesta.output_text or "").strip()
+            if not texto:
+                estado = getattr(respuesta, "status", "desconocido")
+                detalle = getattr(respuesta, "incomplete_details", None)
+                raise ValueError(
+                    f"Respuesta sin texto (status={estado}, "
+                    f"incomplete_details={detalle})"
+                )
 
-        data = json.loads(texto)
-        return float(data["Li_icpms_predicho"]), texto
+            data = json.loads(texto)
+            prediccion = float(data["Li_icpms_predicho"])
 
-    except Exception as e:
-        print("\nError en predicción GPT:")
-        print(e)
-        return np.nan, None
+            if not np.isfinite(prediccion) or prediccion < 0:
+                raise ValueError(f"Predicción inválida: {prediccion}")
+
+            return prediccion, texto
+
+        except Exception as e:
+            ultimo_error = f"{type(e).__name__}: {e}"
+            print(
+                f"\nError en predicción GPT "
+                f"(intento {intento}/{MAX_INTENTOS_GPT}):"
+            )
+            print(ultimo_error)
+
+            if intento < MAX_INTENTOS_GPT:
+                time.sleep(2 ** (intento - 1))
+
+    return np.nan, json.dumps(
+        {"error": ultimo_error},
+        ensure_ascii=False
+    )
 
 # ==========================================
 # PREDICCIONES GPT
@@ -309,7 +352,26 @@ predicciones_fallidas = int(df_resultados["Li_pred_GPT"].isna().sum())
 print(f"Predicciones válidas: {predicciones_validas}")
 print(f"Predicciones fallidas: {predicciones_fallidas}")
 
-r2 = r2_score(df_eval["Li_real"], df_eval["Li_pred_GPT"])
+if df_eval.empty:
+    excel_fallos = f"{OUT_DIR}/resultados_GPT_litio_test{N_TEST_GPT}_fallidos.xlsx"
+    json_fallos = f"{OUT_DIR}/resultados_GPT_litio_test{N_TEST_GPT}_fallidos.json"
+    df_resultados.to_excel(excel_fallos, index=False)
+    df_resultados.to_json(
+        json_fallos,
+        orient="records",
+        indent=4,
+        force_ascii=False
+    )
+    raise SystemExit(
+        "No hubo predicciones válidas. Se guardaron los errores de la API en "
+        f"{json_fallos}"
+    )
+
+r2 = (
+    r2_score(df_eval["Li_real"], df_eval["Li_pred_GPT"])
+    if len(df_eval) >= 2
+    else np.nan
+)
 rmse = np.sqrt(mean_squared_error(df_eval["Li_real"], df_eval["Li_pred_GPT"]))
 mae = mean_absolute_error(df_eval["Li_real"], df_eval["Li_pred_GPT"])
 
